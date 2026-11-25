@@ -217,9 +217,9 @@ def physical_scan(s: Settings, needle: str, prefix: str = "warehouse") -> list[s
     the question is whether the bytes still exist, not whether a query sees them.
     """
     s3 = fs.S3FileSystem(
-        endpoint_override=s.s3_endpoint,
-        access_key=s.s3_access_key,
-        secret_key=s.s3_secret_key,
+        endpoint_override=s.s3_endpoint or None,
+        access_key=s.s3_access_key or None,
+        secret_key=s.s3_secret_key or None,
         region=s.s3_region,
         scheme="http" if s.s3_endpoint.startswith("http://") else "https",
     )

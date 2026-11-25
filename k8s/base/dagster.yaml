@@ -1,0 +1,84 @@
+# Webserver and daemon share one run/event store: SQLite on a PVC, so a single
+# daemon replica and both pods on one node. For a production deployment,
+# switch dagster.yaml to dagster-postgres (RDS); not done in this repo.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dagster-storage
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 2Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dagster-daemon
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: dagster-daemon } }
+  template:
+    metadata:
+      labels: { app: dagster-daemon }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: daemon
+          image: firehose-orchestration
+          command: ["dagster-daemon", "run", "-m", "firehose_orchestration.definitions"]
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1536Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: storage, mountPath: /opt/dagster/storage }]
+      volumes:
+        - name: storage
+          persistentVolumeClaim: { claimName: dagster-storage }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dagster-webserver
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: dagster-webserver } }
+  template:
+    metadata:
+      labels: { app: dagster-webserver }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
+      affinity:
+        # RWO volume: schedule next to the daemon.
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector: { matchLabels: { app: dagster-daemon } }
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: webserver
+          image: firehose-orchestration
+          command: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "firehose_orchestration.definitions"]
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+          ports: [{ name: http, containerPort: 3000 }]
+          readinessProbe: { httpGet: { path: /server_info, port: http }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { memory: 768Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+          volumeMounts: [{ name: storage, mountPath: /opt/dagster/storage }]
+      volumes:
+        - name: storage
+          persistentVolumeClaim: { claimName: dagster-storage }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dagster
+spec:
+  selector: { app: dagster-webserver }
+  ports: [{ name: http, port: 3000, targetPort: http }]

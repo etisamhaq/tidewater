@@ -1,0 +1,27 @@
+# Local cluster: the pipeline plus a self-hosted platform.
+#   kind create cluster --name firehose
+#   kind load docker-image firehose-app:dev firehose-orchestration:dev --name firehose
+#   kubectl apply -k k8s/overlays/kind
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: firehose
+resources:
+  - ../../base
+  - ../../platform/kafka
+  - ../../platform/s3
+  - ../../platform/catalog
+  - ../../platform/trino
+secretGenerator:
+  - name: lake-credentials
+    literals:
+      - S3_ACCESS_KEY=lakeadmin
+      - S3_SECRET_KEY=lakeadmin-secret
+patches:
+  # The local platform images (SeaweedFS, the REST catalog) run as root, which
+  # the "restricted" Pod Security level forbids. The pipeline pods themselves
+  # comply with "restricted"; only this local overlay relaxes the namespace.
+  - target: { kind: Namespace, name: firehose }
+    patch: |
+      - op: replace
+        path: /metadata/labels/pod-security.kubernetes.io~1enforce
+        value: baseline

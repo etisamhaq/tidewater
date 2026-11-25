@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: trino
+spec:
+  selector: { app: trino }
+  ports: [{ name: http, port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trino
+spec:
+  # Coordinator that also schedules work on itself. To scale out, add a worker
+  # Deployment with coordinator=false and point discovery.uri at this Service.
+  replicas: 1
+  selector: { matchLabels: { app: trino } }
+  template:
+    metadata:
+      labels: { app: trino }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 1000, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: trino
+          image: trinodb/trino:476
+          env:
+            - { name: AWS_REQUEST_CHECKSUM_CALCULATION, value: WHEN_REQUIRED }
+            - { name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: WHEN_REQUIRED }
+          envFrom:
+            - secretRef: { name: lake-credentials }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /v1/info, port: http }
+            periodSeconds: 10
+            failureThreshold: 30
+          resources:
+            requests: { cpu: 500m, memory: 2Gi }
+            limits: { memory: 2304Mi }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: ["ALL"] } }
+          volumeMounts:
+            - { name: etc, mountPath: /etc/trino/config.properties, subPath: config.properties }
+            - { name: etc, mountPath: /etc/trino/jvm.config, subPath: jvm.config }
+            - { name: etc, mountPath: /etc/trino/node.properties, subPath: node.properties }
+            - { name: etc, mountPath: /etc/trino/access-control.properties, subPath: access-control.properties }
+            - { name: etc, mountPath: /etc/trino/rules.json, subPath: rules.json }
+            - { name: catalog, mountPath: /etc/trino/catalog }
+            - { name: data, mountPath: /data/trino }
+      volumes:
+        - { name: etc, configMap: { name: trino-etc } }
+        - { name: catalog, configMap: { name: trino-catalog } }
+        - { name: data, emptyDir: {} }

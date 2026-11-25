@@ -1,0 +1,35 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ingest
+spec:
+  # Exactly one socket: two replicas would double every event. Recreate (not
+  # RollingUpdate) so a rollout never overlaps old and new pods. Duplicates
+  # from the restart rewind are removed in silver by event_id.
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: ingest } }
+  template:
+    metadata:
+      labels: { app: ingest }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "9100" }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      terminationGracePeriodSeconds: 40   # producer.flush(30) on SIGTERM
+      containers:
+        - name: ingest
+          image: firehose-app
+          args: ["ingest"]
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+          ports: [{ name: metrics, containerPort: 9100 }]
+          readinessProbe: { tcpSocket: { port: metrics }, periodSeconds: 10 }
+          livenessProbe: { tcpSocket: { port: metrics }, periodSeconds: 20, failureThreshold: 3 }
+          resources:
+            requests: { cpu: 100m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }

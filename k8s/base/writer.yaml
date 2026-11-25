@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: writer
+spec:
+  # Safe to scale: Kafka splits partitions across replicas, and the table-held
+  # offsets plus fencing make overlap during a rollout harmless (tested in
+  # tests/test_exactly_once.py::test_zombie_writer_is_fenced). One replica is
+  # ~99x the live rate (docs/benchmarks.md), so more buys availability only.
+  replicas: 1
+  selector: { matchLabels: { app: writer } }
+  template:
+    metadata:
+      labels: { app: writer }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "9100" }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      terminationGracePeriodSeconds: 90   # final flush + Iceberg commit
+      containers:
+        - name: writer
+          image: firehose-app
+          args: ["write"]
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+          ports: [{ name: metrics, containerPort: 9100 }]
+          readinessProbe: { tcpSocket: { port: metrics }, periodSeconds: 10 }
+          livenessProbe: { tcpSocket: { port: metrics }, periodSeconds: 20, failureThreshold: 3 }
+          resources:
+            requests: { cpu: 250m, memory: 384Mi }
+            limits: { memory: 768Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: {} }]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: writer
+spec:
+  maxUnavailable: 1
+  selector: { matchLabels: { app: writer } }

@@ -27,8 +27,10 @@ class Settings:
     raw_topic: str = field(default_factory=lambda: _env("RAW_TOPIC", "jetstream.raw"))
     dlq_topic: str = field(default_factory=lambda: _env("DLQ_TOPIC", "jetstream.dlq"))
     writer_group: str = field(default_factory=lambda: _env("WRITER_GROUP", "lake-writer"))
-    # Lake
+    # Lake. catalog_type "rest" (local: Iceberg REST) or "glue" (AWS Glue Data Catalog).
+    catalog_type: str = field(default_factory=lambda: _env("CATALOG_TYPE", "rest"))
     rest_uri: str = field(default_factory=lambda: _env("ICEBERG_REST_URI", "http://localhost:8181"))
+    # Empty endpoint/keys = real AWS S3 with the pod's IAM role (IRSA).
     s3_endpoint: str = field(default_factory=lambda: _env("S3_ENDPOINT", "http://localhost:8333"))
     s3_access_key: str = field(default_factory=lambda: _env("S3_ACCESS_KEY", "lakeadmin"))
     s3_secret_key: str = field(default_factory=lambda: _env("S3_SECRET_KEY", "lakeadmin-secret"))

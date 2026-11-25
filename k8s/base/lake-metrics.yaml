@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lake-metrics
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: lake-metrics } }
+  template:
+    metadata:
+      labels: { app: lake-metrics }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "9100" }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: lake-metrics
+          image: firehose-app
+          args: ["lake-metrics", "--interval", "30"]
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+          ports: [{ name: metrics, containerPort: 9100 }]
+          readinessProbe: { tcpSocket: { port: metrics }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }

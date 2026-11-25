@@ -1,0 +1,43 @@
+{
+  "catalogs": [
+    { "user": "admin|pipeline", "catalog": ".*", "allow": "all" },
+    { "user": "analyst", "catalog": "lake", "allow": "read-only" },
+    { "catalog": "system", "allow": "read-only" },
+    { "catalog": "lake|system", "allow": "none" }
+  ],
+  "schemas": [
+    { "user": "admin|pipeline", "owner": true },
+    { "user": "analyst", "catalog": "lake", "schema": "gold|silver|information_schema", "owner": false }
+  ],
+  "tables": [
+    { "user": "admin|pipeline", "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP", "GRANT_SELECT"] },
+    { "user": "analyst", "catalog": "lake", "schema": "gold", "privileges": ["SELECT"] },
+    {
+      "user": "analyst", "catalog": "lake", "schema": "silver", "table": "posts",
+      "privileges": ["SELECT"],
+      "columns": [
+        { "name": "text", "mask": "CAST(NULL AS varchar)" },
+        { "name": "did", "mask": "to_hex(sha256(to_utf8(did)))" },
+        { "name": "uri", "mask": "CAST(NULL AS varchar)" }
+      ]
+    },
+    {
+      "user": "analyst", "catalog": "lake", "schema": "silver", "table": "likes|reposts",
+      "privileges": ["SELECT"],
+      "columns": [
+        { "name": "did", "mask": "to_hex(sha256(to_utf8(did)))" },
+        { "name": "uri", "mask": "CAST(NULL AS varchar)" }
+      ]
+    },
+    {
+      "user": "analyst", "catalog": "lake", "schema": "silver", "table": "follows",
+      "privileges": ["SELECT"],
+      "columns": [
+        { "name": "did", "mask": "to_hex(sha256(to_utf8(did)))" },
+        { "name": "subject_did", "mask": "to_hex(sha256(to_utf8(subject_did)))" },
+        { "name": "uri", "mask": "CAST(NULL AS varchar)" }
+      ]
+    },
+    { "user": "analyst", "catalog": "lake", "schema": "information_schema", "privileges": ["SELECT"] }
+  ]
+}

@@ -1,0 +1,50 @@
+# AWS: MSK for Kafka, S3 for storage, Glue Data Catalog for Iceberg metadata,
+# IAM roles for service accounts instead of static keys. Trino runs in-cluster.
+# Rendered and schema-checked in CI; not deployed (no AWS account attached to
+# this repo). Fill in the values Terraform outputs (infra/terraform).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: firehose
+resources:
+  - ../../base
+  - ../../platform/trino
+  - serviceaccount.yaml
+images:
+  - name: firehose-app
+    newName: ghcr.io/OWNER/firehose-lakehouse/runtime
+    newTag: GIT_SHA
+  - name: firehose-orchestration
+    newName: ghcr.io/OWNER/firehose-lakehouse/orchestration
+    newTag: GIT_SHA
+configMapGenerator:
+  - name: firehose-config
+    behavior: merge
+    literals:
+      - KAFKA_BOOTSTRAP=REPLACE_WITH_terraform_output_msk_bootstrap
+      - CATALOG_TYPE=glue
+      - S3_ENDPOINT=
+      - S3_REGION=us-east-1
+      - LAKE_BUCKET=REPLACE_WITH_terraform_output_lake_bucket
+  - name: trino-catalog
+    behavior: replace
+    files: [trino/lake.properties]
+secretGenerator:
+  # Empty: pods authenticate to S3 and Glue with their IAM role (IRSA).
+  - name: lake-credentials
+    literals: [S3_ACCESS_KEY=, S3_SECRET_KEY=]
+patches:
+  - target: { kind: Deployment }
+    patch: |
+      - op: add
+        path: /spec/template/spec/serviceAccountName
+        value: firehose
+  - target: { kind: Job }
+    patch: |
+      - op: add
+        path: /spec/template/spec/serviceAccountName
+        value: firehose
+  - target: { kind: Deployment, name: writer }
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 2

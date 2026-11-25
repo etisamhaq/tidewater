@@ -1,0 +1,43 @@
+# SeaweedFS as an S3-compatible store for local clusters (MinIO no longer
+# publishes images). Production: Amazon S3.
+apiVersion: v1
+kind: Service
+metadata:
+  name: s3
+spec:
+  selector: { app: s3 }
+  ports: [{ name: s3, port: 8333 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: s3
+spec:
+  serviceName: s3
+  replicas: 1
+  selector: { matchLabels: { app: s3 } }
+  template:
+    metadata:
+      labels: { app: s3 }
+    spec:
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:3.85
+          args: ["server", "-dir=/data", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json",
+                 "-master.volumeSizeLimitMB=512", "-volume.max=0"]
+          ports: [{ name: s3, containerPort: 8333 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8333 }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: config, mountPath: /etc/seaweedfs }
+      volumes:
+        - name: config
+          configMap: { name: seaweedfs-s3 }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 20Gi } }

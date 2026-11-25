@@ -1,0 +1,34 @@
+# The pipeline itself. Platform services (Kafka, object store, catalog, Trino)
+# come from k8s/platform locally, or from managed services on AWS.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: firehose
+labels:
+  - pairs: { app.kubernetes.io/part-of: firehose }
+    includeSelectors: false
+resources:
+  - namespace.yaml
+  - ingest.yaml
+  - writer.yaml
+  - lake-metrics.yaml
+  - dagster.yaml
+  - init-job.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: firehose-config
+    literals:
+      - KAFKA_BOOTSTRAP=kafka:9092
+      - ICEBERG_REST_URI=http://catalog:8181
+      - S3_ENDPOINT=http://s3:8333
+      - TRINO_HOST=trino
+      - TRINO_PORT=8080
+      - TRINO_USER=pipeline
+      - METRICS_PORT=9100
+      - WRITER_BATCH_SECONDS=60
+images:
+  - name: firehose-app
+    newName: firehose-app
+    newTag: dev
+  - name: firehose-orchestration
+    newName: firehose-orchestration
+    newTag: dev

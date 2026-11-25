@@ -32,21 +32,19 @@ OFFSETS_PROPERTY_PREFIX = "firehose.offsets."
 
 
 def catalog(s: Settings) -> Catalog:
-    return load_catalog(
-        "lake",
-        type="rest",
-        uri=s.rest_uri,
-        **{
-            "s3.endpoint": s.s3_endpoint,
-            "s3.access-key-id": s.s3_access_key,
-            "s3.secret-access-key": s.s3_secret_key,
-            "s3.region": s.s3_region,
-            "s3.path-style-access": "true",
-        },
-    )
+    props: dict[str, str] = {"s3.region": s.s3_region}
+    if s.s3_endpoint:  # S3-compatible store (local); absent = AWS S3
+        props |= {"s3.endpoint": s.s3_endpoint, "s3.path-style-access": "true"}
+    if s.s3_access_key:  # static keys (local); absent = IAM role
+        props |= {"s3.access-key-id": s.s3_access_key, "s3.secret-access-key": s.s3_secret_key}
+    if s.catalog_type == "glue":
+        return load_catalog("lake", type="glue", **{"glue.region": s.s3_region}, **props)
+    return load_catalog("lake", type="rest", uri=s.rest_uri, **props)
 
 
 def ensure_bucket(s: Settings) -> None:
+    if not s.s3_endpoint:
+        return  # AWS: the bucket is created by Terraform, not by the app
     client = boto3.client(
         "s3",
         endpoint_url=s.s3_endpoint,

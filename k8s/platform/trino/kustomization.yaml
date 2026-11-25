@@ -1,0 +1,14 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources: [trino.yaml]
+configMapGenerator:
+  - name: trino-etc
+    files:
+      - config.properties
+      - jvm.config
+      - node.properties
+      - access-control.properties
+      - rules.json
+  - name: trino-catalog
+    files:
+      - lake.properties
