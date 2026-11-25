@@ -46,7 +46,7 @@ def cmd_init(args) -> None:
     """Create the bucket, Kafka topics and bronze table. Safe to re-run."""
     from confluent_kafka.admin import AdminClient, NewTopic
 
-    from firehose.lake import catalog, ensure_bronze, ensure_bucket
+    from firehose.lake import catalog, ensure_bronze, ensure_bucket, ensure_governance
 
     s = get_settings()
     ensure_bucket(s)
@@ -83,7 +83,9 @@ def cmd_init(args) -> None:
     for topic, fut in admin.create_topics(new).items() if new else []:
         fut.result()
         logging.info("created topic %s", topic)
-    ensure_bronze(catalog(s), s)
+    cat = catalog(s)
+    ensure_bronze(cat, s)
+    ensure_governance(cat)
     logging.info("init complete")
 
 

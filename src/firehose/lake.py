@@ -16,6 +16,7 @@ from pyiceberg.table import Table
 from pyiceberg.transforms import DayTransform, IdentityTransform
 from pyiceberg.types import (
     BooleanType,
+    DoubleType,
     IntegerType,
     LongType,
     NestedField,
@@ -65,7 +66,33 @@ _ARROW_TO_ICEBERG = {
     pa.int64(): LongType(),
     pa.bool_(): BooleanType(),
     pa.timestamp("us", tz="UTC"): TimestamptzType(),
+    pa.float64(): DoubleType(),
 }
+
+_TS = pa.timestamp("us", tz="UTC")
+ERASURE_REQUESTS_SCHEMA = pa.schema(
+    [
+        pa.field("request_id", pa.string()),
+        pa.field("scope", pa.string()),  # record | account
+        pa.field("did", pa.string()),
+        pa.field("collection", pa.string()),
+        pa.field("rkey", pa.string()),
+        pa.field("uri", pa.string()),
+        pa.field("event_ts", _TS),  # when upstream deleted it
+        pa.field("source_ingested_at", _TS),
+        pa.field("detected_at", _TS),
+        pa.field("applied_at", _TS),  # null until every layer is clean
+    ]
+)
+ERASURE_RUNS_SCHEMA = pa.schema(
+    [
+        pa.field("run_started_at", _TS),
+        pa.field("detected", pa.int64()),
+        pa.field("applied", pa.int64()),
+        pa.field("rows_deleted", pa.int64()),
+        pa.field("seconds", pa.float64()),
+    ]
+)
 
 
 def _assign_ids(arrow: pa.Schema) -> Schema:
@@ -133,6 +160,39 @@ def _create(cat: Catalog, s: Settings, schema: Schema, spec: PartitionSpec) -> T
             "comment": "Raw Jetstream events. Contains personal data: restricted.",
         },
     )
+
+
+def ensure_governance(cat: Catalog) -> None:
+    """Erasure bookkeeping tables. Created at init so dbt tests can read them
+    before the first erasure run."""
+    cat.create_namespace_if_not_exists("governance")
+    requests = _assign_ids(ERASURE_REQUESTS_SCHEMA)
+    spec = PartitionSpec(
+        PartitionField(
+            source_id=requests.find_field("event_ts").field_id,
+            field_id=1000,
+            transform=DayTransform(),
+            name="event_day",
+        )
+    )
+    for name, schema, part in (
+        ("governance.erasure_requests", requests, spec),
+        ("governance.erasure_runs", _assign_ids(ERASURE_RUNS_SCHEMA), PartitionSpec()),
+    ):
+        try:
+            cat.create_table(
+                name,
+                schema=schema,
+                partition_spec=part,
+                properties={
+                    "format-version": "2",
+                    "write.delete.mode": "merge-on-read",
+                    "write.update.mode": "merge-on-read",
+                },
+            )
+            log.info("created %s", name)
+        except TableAlreadyExistsError:
+            pass
 
 
 def committed_offsets(table: Table, topic: str) -> dict[int, int]:

@@ -50,9 +50,7 @@ jobs:
       - run: uv run pytest -m integration -q
       - name: dbt build (models + data tests)
         working-directory: dbt
-        run: |
-          uv run python -c "from firehose.config import get_settings; from firehose.erasure import connect, ensure_tables; ensure_tables(connect(get_settings()))"
-          uv run dbt build --profiles-dir .
+        run: uv run dbt build --profiles-dir .
       - if: failure()
         run: docker compose logs --tail 200
 

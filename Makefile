@@ -1,0 +1,65 @@
+SHELL := /bin/bash
+DBT := cd dbt && uv run dbt
+export AWS_REQUEST_CHECKSUM_CALCULATION := when_required
+
+.PHONY: help setup up down nuke status test test-integration lint fmt dbt-build \
+        transform maintain erasure bench kind-up kind-down dashboard
+
+help:  ## Show targets
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
+
+setup:  ## Install Python deps (uv) for dev + orchestration
+	uv sync --group dev --group orchestration
+
+up:  ## Build images and start the whole stack (live ingest begins immediately)
+	docker compose up -d --build
+
+down:  ## Stop the stack, keep data
+	docker compose down
+
+nuke:  ## Stop the stack and DELETE all data volumes
+	docker compose down -v
+
+status:  ## Service status and memory
+	@docker compose ps --format 'table {{.Service}}\t{{.Status}}'
+	@docker stats --no-stream --format 'table {{.Name}}\t{{.MemUsage}}' | grep firehose
+
+lint:  ## Ruff lint + format check
+	uv run ruff check . && uv run ruff format --check .
+
+fmt:  ## Auto-format
+	uv run ruff format . && uv run ruff check --fix .
+
+test:  ## Unit tests (no services needed)
+	uv run pytest -q
+
+test-integration:  ## Exactly-once, fencing and erasure proofs (needs `make up` or the core services)
+	uv run pytest -m integration -q
+
+dbt-build:  ## dbt models + data tests against local Trino
+	$(DBT) build --profiles-dir .
+
+transform:  ## Run the Dagster transform job once (silver -> erasure -> gold)
+	docker compose exec dagster-daemon dagster job execute -m firehose_orchestration.definitions -j transform
+
+maintain:  ## Run the Dagster maintenance job once (compaction, expiry, orphans)
+	docker compose exec dagster-daemon dagster job execute -m firehose_orchestration.definitions -j maintenance_job
+
+bench:  ## Record 3 min of live traffic, then run the writer and compaction benchmarks
+	uv run firehose record --seconds 180 --out .data/recording.jsonl
+	uv run python scripts/bench_writer.py --repeat 20 --writers 1 3
+	uv run python -m scripts.bench_compaction --repeat 4 --batch-rows 2000
+
+dashboard:  ## Regenerate the Grafana dashboard JSON
+	python3 infra/grafana/build_dashboard.py
+
+kind-up:  ## Deploy to a local kind cluster (stop `make up` first: ~4 GB RAM each)
+	kind create cluster --name firehose --config k8s/kind-cluster.yaml
+	docker compose build
+	kind load docker-image firehose-app:dev firehose-orchestration:dev --name firehose
+	kubectl apply -k k8s/overlays/kind
+	kubectl -n firehose wait --for=condition=complete job/init --timeout=10m
+	kubectl -n firehose rollout status deploy/writer deploy/ingest --timeout=5m
+
+kind-down:  ## Delete the kind cluster
+	kind delete cluster --name firehose

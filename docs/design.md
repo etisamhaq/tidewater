@@ -1,0 +1,118 @@
+# Design
+
+## Problem
+
+Bluesky's Jetstream is a public WebSocket stream of every public action on the
+network: posts, likes, reposts, follows, blocks, profile edits, and the deletes
+and account takedowns that undo them. The goal is a lakehouse that
+
+1. keeps a complete, exactly-once copy of the stream as queryable tables,
+2. turns it into current-state and aggregate tables on a schedule, and
+3. honours upstream deletes in every layer, within a stated time, with proof.
+
+The third point drives most of the design. Analytics on a social stream is
+ordinary; doing it while a user's delete actually removes their data from the
+lake, including old snapshots and files no query can see, is not.
+
+## Non-goals
+
+- Serving an application. Trino answers analyst and pipeline queries; there is no API.
+- Full-network backfill. The lake starts when ingest starts. Jetstream's replay
+  archive could backfill history; the cursor plumbing supports it but it is not wired up.
+- Republishing content. Gold tables hold counts and identifiers, never post text.
+
+## Service levels
+
+| What | Target | How it is measured |
+|---|---|---|
+| Bronze completeness | Every Kafka offset lands exactly once | `tests/test_exactly_once.py`; dbt test `bronze_reconciles_with_silver` |
+| Bronze freshness | < 10 min behind Kafka | Dagster check `bronze_fresh_and_caught_up`; alert `WriterStalled` |
+| Silver freshness | < 15 min | `firehose_lake_freshness_seconds`; alert `SilverStale` |
+| Logical erasure | Deleted record unreadable < 15 min after the upstream delete | `governance.erasure_requests.applied_at - event_ts`; `gold.erasure_sla_daily`; alert `ErasureSLOBreach` |
+| Physical erasure | Bytes gone from storage < 24 h | Maintenance hourly; Kafka retention 23 h; `tests/test_erasure.py` decodes every Parquet file in the bucket |
+
+## Data flow
+
+```
+Jetstream ──ws──▶ ingest ──▶ Kafka jetstream.raw (6 partitions, key = DID, 23 h retention)
+                                 │
+                                 ▼
+                    writer ── contract check ──▶ jetstream.dlq
+                                 │  one Iceberg commit = data files + Kafka offsets
+                                 ▼
+                         bronze.events (Iceberg, day(event_ts) × kind)
+                                 │  Dagster, every 5 min
+                                 ▼
+             dbt silver: events (dedup) · posts · likes · reposts · follows · accounts
+                                 │
+                                 ▼
+             erasure: detect deletes → DELETE in bronze, silver, gold → applied_at
+                                 │
+                                 ▼
+             dbt gold: activity_hourly · post_engagement_7d · language_daily ·
+                       collections_seen · erasure_sla_daily
+                                 │  hourly
+                                 ▼
+             maintenance: retention → OPTIMIZE → expire_snapshots → remove_orphan_files
+```
+
+## Delivery guarantees, layer by layer
+
+| Hop | Guarantee | Mechanism |
+|---|---|---|
+| Jetstream → Kafka | At least once | Exact cursor resume while running; after a crash, resume from the newest event time in Kafka minus 60 s. Idempotent producer, `acks=all`. |
+| Kafka → bronze | Exactly once | Offsets stored *in the Iceberg table*, committed atomically with the data; fencing against concurrent writers ([ADR 0002](adr/0002-exactly-once-bronze.md)). |
+| Bronze → silver | Effectively once | Keyed `MERGE` on `event_id` / record URI over a 15 min lookback window ([ADR 0004](adr/0004-incremental-models.md)). Bronze duplicates from ingest rewinds collapse here. |
+| Rejected events | At least once to the DLQ | Produced and flushed before the bronze commit. |
+
+## Failure modes
+
+| Failure | What happens | Covered by |
+|---|---|---|
+| Writer killed mid-batch or mid-commit | Restarts from table offsets; no loss, no duplicates | `test_survives_repeated_sigkill` (5 kills) |
+| Two writers on the same partitions (stale deploy) | Loser detects moved offsets, drops its batch, re-seeks | `test_zombie_writer_is_fenced` |
+| Two writers start at once on a new table | Loser of the create race loads the winner's table | Found by the zombie test; fixed in `lake.ensure_bronze` |
+| Kafka topic recreated or truncated | Writer **stops** (`OffsetRegressionError`) instead of rewinding silently | Reproduced on the live stack; [runbook](runbooks/writer.md#offset-regression) |
+| Kafka broker restart | Writer's partitions are revoked, in-flight batch dropped, re-read from table offsets | Observed on the live stack |
+| Jetstream socket drops | Exponential backoff, resume at `cursor + 1` | Alert `IngestDisconnected` |
+| Kafka slow or down | Producer queue fills, ingest stops reading the socket; reconnect by cursor if dropped | `BACKPRESSURE` metric |
+| Malformed event | Dead-letter topic with reason and source offset; pipeline continues | Unit tests; alert `DeadLetterRateHigh` |
+| New record type upstream | Lands in bronze untouched; appears in `gold.collections_seen` | 64 types seen in the first 2 minutes |
+| Trino maintenance commits while writer commits | Writer's Iceberg commit fails optimistically, reloads, re-checks fence, retries | `COMMIT_RETRIES` metric |
+| Delete event re-delivered create (ingest rewind after erasure) | Erasure re-sweeps requests applied in the last 2 h | `RESWEEP_HOURS` in `erasure.py` |
+
+## Data model
+
+`bronze.events`: one row per Jetstream message as received. Envelope columns
+are typed (`did`, `kind`, `operation`, `collection`, `rkey`, `rev`, `event_ts`,
+account status); the record payload is kept as JSON text so upstream schema
+changes never break ingestion. Lineage columns: `kafka_partition`,
+`kafka_offset`, `ingested_at`, `contract_version`. Contains personal data;
+the `analyst` role cannot read it.
+
+`silver.*`: current state per record (`uri` = `at://did/collection/rkey`),
+deduplicated, typed fields extracted from the payload. `silver.posts.text`,
+`did` and `uri` are masked for `analyst` by Trino column masks.
+
+`gold.*`: aggregates with no post text. `post_engagement_7d` keeps post URIs
+(identifiers) and is cleaned by erasure.
+
+## Access control
+
+Trino file-based rules (`infra/trino/etc/rules.json`):
+
+| Role | bronze | silver | gold | governance |
+|---|---|---|---|---|
+| `pipeline`, `admin` | read/write | read/write | read/write | read/write |
+| `analyst` | denied | read, `text`/`uri` nulled, `did` SHA-256 | read | denied |
+
+Locally Trino has no authentication, so the user name is self-declared. That is
+a demo of the policy, not a security boundary; production needs TLS plus OAuth2
+or password authentication in front of the same rules file.
+
+## Capacity
+
+Measured on the live stream (25 Nov 2026): 206–248 events/s, about 120 KiB/s,
+roughly 18–21 million events and 11 GB of raw JSON a day. One writer drains
+24,620 events/s (≈ 99× live); see [benchmarks](benchmarks.md). The whole local
+stack runs in about 4 GB of RAM.

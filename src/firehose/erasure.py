@@ -36,33 +36,6 @@ log = logging.getLogger(__name__)
 ERASE_ACCOUNT_STATUSES = ("deleted", "takendown")
 RESWEEP_HOURS = 2  # re-apply recent requests: an ingest rewind can re-deliver a create
 
-DDL = [
-    "CREATE SCHEMA IF NOT EXISTS lake.governance",
-    """
-    CREATE TABLE IF NOT EXISTS lake.governance.erasure_requests (
-        request_id varchar,
-        scope varchar,
-        did varchar,
-        collection varchar,
-        rkey varchar,
-        uri varchar,
-        event_ts timestamp(6) with time zone,
-        source_ingested_at timestamp(6) with time zone,
-        detected_at timestamp(6) with time zone,
-        applied_at timestamp(6) with time zone
-    ) WITH (partitioning = ARRAY['day(event_ts)'])
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS lake.governance.erasure_runs (
-        run_started_at timestamp(6) with time zone,
-        detected bigint,
-        applied bigint,
-        rows_deleted bigint,
-        seconds double
-    )
-    """,
-]
-
 DETECT = f"""
 INSERT INTO lake.governance.erasure_requests
 WITH w AS (
@@ -173,15 +146,9 @@ def _table_exists(conn, fq: str) -> bool:
     )
 
 
-def ensure_tables(conn) -> None:
-    for stmt in DDL:
-        execute(conn, stmt)
-
-
 def run(s: Settings) -> RunResult:
     t0 = time.monotonic()
     conn = connect(s)
-    ensure_tables(conn)
     detected = execute(conn, DETECT)[0][0]
     execute(conn, STAGE)
     rows_deleted = 0
