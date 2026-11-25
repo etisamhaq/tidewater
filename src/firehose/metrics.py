@@ -26,6 +26,9 @@ COMMIT_SECONDS = Histogram(
 COMMIT_RETRIES = Counter("firehose_writer_commit_retries_total", "Optimistic-concurrency retries")
 FENCED = Counter("firehose_writer_fenced_total", "Batches dropped because another writer moved")
 LAST_COMMIT = Gauge("firehose_writer_last_commit_timestamp", "Unix time of the last commit")
+OFFSET_REGRESSIONS = Counter(
+    "firehose_writer_offset_regressions_total", "Kafka offsets went backwards (writer stopped)"
+)
 CONSUMER_LAG = Gauge("firehose_writer_consumer_lag", "Messages not yet in bronze", ["partition"])
 
 # lake (exported by `firehose lake-metrics`, computed from Trino)

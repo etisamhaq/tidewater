@@ -1,0 +1,15 @@
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 2
+    tag_concurrency_limits:
+      # Never run two transforms at once: both would merge into the same tables.
+      - key: dagster/max_concurrent_runs
+        limit: 1
+telemetry:
+  enabled: false
+storage:
+  sqlite:
+    base_dir:
+      env: DAGSTER_STORAGE_DIR

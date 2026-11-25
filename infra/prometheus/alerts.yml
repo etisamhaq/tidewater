@@ -1,0 +1,74 @@
+# Every alert links to a runbook section. Thresholds come from the SLOs in
+# docs/design.md; they are not tuned guesses.
+groups:
+  - name: firehose
+    rules:
+      - alert: IngestDisconnected
+        expr: max_over_time(firehose_ingest_connected[2m]) == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: Jetstream socket down for 3+ minutes
+          runbook: docs/runbooks/ingest.md#disconnected
+
+      - alert: IngestFallingBehindSource
+        expr: firehose_ingest_source_lag_seconds > 60
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: Ingest is {{ $value | humanizeDuration }} behind Jetstream
+          runbook: docs/runbooks/ingest.md#behind
+
+      - alert: WriterStalled
+        expr: time() - firehose_writer_last_commit_timestamp > 300
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: No bronze commit for 5+ minutes
+          runbook: docs/runbooks/writer.md#stalled
+
+      - alert: WriterLagGrowing
+        expr: sum(firehose_writer_consumer_lag) > 100000 and deriv(sum(firehose_writer_consumer_lag)[10m:]) > 0
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $value }} messages waiting for bronze and growing"
+          runbook: docs/runbooks/writer.md#lag
+
+      - alert: DeadLetterRateHigh
+        expr: rate(firehose_writer_dlq_total[15m]) / clamp_min(rate(firehose_writer_rows_total[15m]), 1) > 0.01
+        for: 15m
+        labels: { severity: warn }
+        annotations:
+          summary: Over 1% of events are failing the contract
+          runbook: docs/runbooks/writer.md#dlq
+
+      - alert: SilverStale
+        expr: firehose_lake_freshness_seconds{table="silver.events"} > 900
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: silver.events is {{ $value | humanizeDuration }} old (target 15m)
+          runbook: docs/runbooks/transform.md#stale
+
+      - alert: ErasureSLOBreach
+        expr: firehose_erasure_oldest_pending_seconds > 900
+        labels: { severity: page }
+        annotations:
+          summary: A delete has waited {{ $value | humanizeDuration }} (target 15m)
+          runbook: docs/runbooks/erasure.md#breach
+
+      - alert: SmallFilesAccumulating
+        expr: firehose_lake_data_files{table="bronze.events"} > 500 and firehose_lake_avg_file_mb{table="bronze.events"} < 16
+        for: 2h
+        labels: { severity: warn }
+        annotations:
+          summary: bronze has {{ $value }} small files; is maintenance running?
+          runbook: docs/runbooks/maintenance.md#small-files
+
+      - alert: LakeMetricsFailing
+        expr: increase(firehose_lake_scrape_errors_total[15m]) > 3
+        labels: { severity: warn }
+        annotations:
+          summary: Lake health queries are failing (Trino down or schema change)
+          runbook: docs/runbooks/transform.md#trino

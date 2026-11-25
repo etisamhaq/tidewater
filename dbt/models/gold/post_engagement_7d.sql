@@ -1,3 +1,5 @@
+-- depends_on: {{ source('governance', 'erasure_requests') }}
+-- (runs after the erasure step, so deleted posts never reach this table)
 {{ config(materialized='table') }}
 -- Likes and reposts per post over a rolling 7 days, rebuilt every run so it is
 -- always consistent with erasure: an unliked or deleted post drops out on the

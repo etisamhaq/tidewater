@@ -1,0 +1,10 @@
+.venv
+.git
+.scratch
+.data
+**/__pycache__
+dbt/target
+dbt/logs
+orchestration/.dagster_home
+k8s
+infra/terraform

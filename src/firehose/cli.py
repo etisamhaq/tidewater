@@ -105,6 +105,31 @@ def cmd_write(args) -> None:
     LakeWriter(s, topic=args.topic, table=args.table).run(max_seconds=args.max_seconds)
 
 
+def cmd_reset_offsets(args) -> None:
+    """Operator action after an offset regression: point the table at the topic start.
+
+    Events between the old committed offsets and the new topic are not in
+    Kafka any more; if they matter, backfill them from Jetstream replay.
+    """
+    from confluent_kafka import Consumer, TopicPartition
+
+    from firehose.lake import catalog, committed_offsets, offsets_property
+
+    s = get_settings()
+    table = catalog(s).load_table(s.bronze_table)
+    old = committed_offsets(table, s.raw_topic)
+    c = Consumer({"bootstrap.servers": s.kafka_bootstrap, "group.id": "reset-offsets"})
+    parts = c.list_topics(s.raw_topic, timeout=10).topics[s.raw_topic].partitions
+    new = {p: c.get_watermark_offsets(TopicPartition(s.raw_topic, p), timeout=10)[0] for p in parts}
+    c.close()
+    logging.warning("offsets for %s: %s -> %s", s.raw_topic, old, new)
+    if not args.yes:
+        raise SystemExit("dry run; pass --yes to apply")
+    with table.transaction() as tx:
+        tx.set_properties(offsets_property(s.raw_topic, new))
+    logging.warning("offsets reset by operator")
+
+
 def cmd_lake_metrics(args) -> None:
     from firehose import metrics
     from firehose.lakemetrics import loop
@@ -194,6 +219,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--table")
     p.add_argument("--max-seconds", type=float)
     p.set_defaults(fn=cmd_write)
+
+    p = sub.add_parser("reset-offsets", help="after an offset regression (see runbook)")
+    p.add_argument("--yes", action="store_true")
+    p.set_defaults(fn=cmd_reset_offsets)
 
     p = sub.add_parser("lake-metrics", help="export lake health metrics from Trino")
     p.add_argument("--interval", type=float, default=30)

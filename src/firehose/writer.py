@@ -41,6 +41,16 @@ class FencedError(RuntimeError):
     """The table moved past where this writer thought it was."""
 
 
+class OffsetRegressionError(RuntimeError):
+    """Kafka no longer has the offsets the table says were committed.
+
+    The topic was deleted and recreated, truncated, or lost data in an unclean
+    leader election. Continuing would silently re-key the table onto a
+    different history, so the writer stops and a human decides
+    (docs/runbooks/writer.md#offset-regression).
+    """
+
+
 @dataclass
 class Batch:
     rows: list[dict] = field(default_factory=list)
@@ -63,12 +73,15 @@ class LakeWriter:
         self.expected: dict[int, int | None] = {}
         self.batch = Batch()
         self._stop = False
+        self._fatal: Exception | None = None
         self._lag_checked = 0.0
         self.consumer = Consumer(
             {
                 "bootstrap.servers": s.kafka_bootstrap,
                 "group.id": s.writer_group,
                 "enable.auto.commit": False,
+                # Only used for partitions the table has never seen. A stored
+                # offset that Kafka no longer has is a hard error, not a reset.
                 "auto.offset.reset": "earliest",
                 "max.poll.interval.ms": 600_000,
                 # A crashed writer holds its partitions until the session
@@ -86,6 +99,16 @@ class LakeWriter:
     def _on_assign(self, consumer: Consumer, partitions: list[TopicPartition]) -> None:
         self.table = self.cat.load_table(self.table_name)
         stored = committed_offsets(self.table, self.topic)
+        for tp in partitions:
+            if tp.partition in stored:
+                _, high = consumer.get_watermark_offsets(tp, timeout=10)
+                if stored[tp.partition] > high:
+                    m.OFFSET_REGRESSIONS.inc()
+                    self._fatal = OffsetRegressionError(
+                        f"{self.topic}[{tp.partition}]: table committed up to "
+                        f"{stored[tp.partition]} but the topic ends at {high}"
+                    )
+                    return
         for tp in partitions:
             self.expected[tp.partition] = stored.get(tp.partition)
             tp.offset = stored.get(tp.partition, OFFSET_BEGINNING)
@@ -107,14 +130,27 @@ class LakeWriter:
         deadline = time.monotonic() + max_seconds if max_seconds else None
         try:
             while not self._stop and (deadline is None or time.monotonic() < deadline):
-                for msg in self.consumer.consume(num_messages=5000, timeout=1.0):
+                msgs = self.consumer.consume(num_messages=5000, timeout=1.0)
+                if self._fatal:
+                    raise self._fatal
+                for msg in msgs:
                     if msg.error():
                         raise KafkaException(msg.error())
+                    expected = self.expected.get(msg.partition())
+                    if expected is not None and msg.offset() < expected:
+                        m.OFFSET_REGRESSIONS.inc()
+                        raise OffsetRegressionError(
+                            f"{self.topic}[{msg.partition()}]: got offset {msg.offset()} "
+                            f"below committed {expected}"
+                        )
                     self._add(msg.value(), msg.partition(), msg.offset())
                 if self._due():
                     self.flush()
                 self._report_lag()
             self.flush()
+        except OffsetRegressionError:
+            self.batch = Batch()  # never commit across a regression
+            raise
         finally:
             self.consumer.close()
             self.dlq.flush(10)

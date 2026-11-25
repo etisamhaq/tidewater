@@ -2,10 +2,21 @@
 name: firehose
 
 x-app: &app
-  build: { context: ., dockerfile: docker/app.Dockerfile }
+  build: { context: ., dockerfile: docker/app.Dockerfile, target: runtime }
   image: firehose-app:dev
   restart: unless-stopped
   env_file: .env.example
+  networks: [lake]
+
+x-orchestration: &orchestration
+  build: { context: ., dockerfile: docker/app.Dockerfile, target: orchestration }
+  image: firehose-orchestration:dev
+  restart: unless-stopped
+  env_file: .env.example
+  volumes: [dagster-home:/opt/dagster/storage]
+  depends_on:
+    init: { condition: service_completed_successfully }
+    trino: { condition: service_healthy }
   networks: [lake]
 
 services:
@@ -63,6 +74,7 @@ services:
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_LOG_RETENTION_HOURS: 23
       KAFKA_HEAP_OPTS: -Xms384m -Xmx384m
+      KAFKA_LOG_DIRS: /var/lib/kafka/data  # image default is /tmp: data lost on recreate
     volumes: [kafka-data:/var/lib/kafka/data]
     ports: ["29092:29092"]
     healthcheck:
@@ -93,13 +105,79 @@ services:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
       interval: 10s
       retries: 30
-    mem_limit: 2g
+    mem_limit: 2304m
+    networks: [lake]
+
+  # ---------- pipeline ----------
+  init:
+    <<: *app
+    command: ["init"]
+    restart: "no"
+    depends_on:
+      kafka: { condition: service_healthy }
+      catalog: { condition: service_started }
+
+  ingest:
+    <<: *app
+    command: ["ingest"]
+    depends_on: { init: { condition: service_completed_successfully } }
+    mem_limit: 256m
+
+  writer:
+    <<: *app
+    command: ["write"]
+    depends_on: { init: { condition: service_completed_successfully } }
+    mem_limit: 768m
+
+  lake-metrics:
+    <<: *app
+    command: ["lake-metrics", "--interval", "30"]
+    depends_on: { trino: { condition: service_healthy } }
+    mem_limit: 256m
+
+  dagster-webserver:
+    <<: *orchestration
+    entrypoint: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "firehose_orchestration.definitions"]
+    ports: ["3000:3000"]
+    mem_limit: 768m
+
+  dagster-daemon:
+    <<: *orchestration
+    entrypoint: ["dagster-daemon", "run", "-m", "firehose_orchestration.definitions"]
+    mem_limit: 1536m
+
+  # ---------- observability ----------
+  prometheus:
+    image: prom/prometheus:v3.4.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./infra/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports: ["9090:9090"]
+    mem_limit: 384m
+    networks: [lake]
+
+  grafana:
+    image: grafana/grafana:12.0.2
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/firehose.json
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports: ["3001:3000"]
+    depends_on: [prometheus]
+    mem_limit: 256m
     networks: [lake]
 
 volumes:
   s3-data:
   catalog-data:
   kafka-data:
+  dagster-home:
+  prometheus-data:
 
 networks:
   lake:
