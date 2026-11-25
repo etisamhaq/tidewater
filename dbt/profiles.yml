@@ -1,0 +1,13 @@
+firehose:
+  target: local
+  outputs:
+    local:
+      type: trino
+      method: none
+      user: "{{ env_var('TRINO_USER', 'pipeline') }}"
+      host: "{{ env_var('TRINO_HOST', 'localhost') }}"
+      port: "{{ env_var('TRINO_PORT', '8080') | int }}"
+      database: lake
+      schema: silver
+      threads: 2
+      http_scheme: http

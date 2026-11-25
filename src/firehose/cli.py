@@ -32,6 +32,16 @@ def _setup_logging() -> None:
     logging.getLogger("pyiceberg").setLevel(logging.WARNING)
 
 
+# Raw events contain personal data, and Kafka is a storage layer too: retention
+# must fit inside the 24 h physical-erasure target. Segments roll hourly so
+# expired data is actually deleted (retention only removes whole segments).
+RAW_TOPIC_CONFIG = {
+    "retention.ms": str(23 * 3600 * 1000),
+    "segment.ms": str(3600 * 1000),
+    "compression.type": "producer",
+}
+
+
 def cmd_init(args) -> None:
     """Create the bucket, Kafka topics and bronze table. Safe to re-run."""
     from confluent_kafka.admin import AdminClient, NewTopic
@@ -47,7 +57,7 @@ def cmd_init(args) -> None:
             s.raw_topic,
             num_partitions=args.partitions,
             replication_factor=args.rf,
-            config={"retention.ms": str(72 * 3600 * 1000), "compression.type": "producer"},
+            config=RAW_TOPIC_CONFIG,
         ),
         NewTopic(
             s.dlq_topic,
@@ -57,6 +67,19 @@ def cmd_init(args) -> None:
         ),
     ]
     new = [t for t in wanted if t.topic not in existing]
+    if s.raw_topic in existing:  # enforce retention on an existing topic too
+        from confluent_kafka.admin import AlterConfigOpType, ConfigEntry, ConfigResource
+
+        res = ConfigResource(
+            ConfigResource.Type.TOPIC,
+            s.raw_topic,
+            incremental_configs=[
+                ConfigEntry(k, v, incremental_operation=AlterConfigOpType.SET)
+                for k, v in RAW_TOPIC_CONFIG.items()
+            ],
+        )
+        for fut in admin.incremental_alter_configs([res]).values():
+            fut.result()
     for topic, fut in admin.create_topics(new).items() if new else []:
         fut.result()
         logging.info("created topic %s", topic)

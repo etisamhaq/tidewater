@@ -1,0 +1,17 @@
+version: 2
+sources:
+  - name: bronze
+    schema: bronze
+    description: Raw Jetstream events written exactly-once by the lake writer.
+    loaded_at_field: ingested_at
+    freshness:
+      warn_after: { count: 10, period: minute }
+      error_after: { count: 30, period: minute }
+    tables:
+      - name: events
+        meta: { contains_pii: true, owner: data-platform }
+  - name: governance
+    schema: governance
+    tables:
+      - name: erasure_requests
+        description: One row per upstream delete; applied_at is set once every layer is clean.

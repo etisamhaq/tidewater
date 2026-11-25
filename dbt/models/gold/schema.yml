@@ -1,0 +1,20 @@
+version: 2
+models:
+  - name: activity_hourly
+    description: Events per hour, kind, collection and operation.
+    data_tests:
+      - dbt_utils_free_unique_combination:
+          arguments: { columns: ["hour", "kind", "collection", "operation"] }
+    columns:
+      - name: events
+        data_tests: [not_null]
+  - name: post_engagement_7d
+    columns:
+      - name: post_uri
+        data_tests: [unique, not_null]
+  - name: collections_seen
+    columns:
+      - name: collection
+        data_tests: [unique, not_null]
+  - name: language_daily
+  - name: erasure_sla_daily

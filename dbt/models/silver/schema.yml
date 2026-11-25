@@ -1,0 +1,53 @@
+version: 2
+
+x-record-columns: &record_columns
+  - name: uri
+    data_tests: [unique, not_null]
+  - name: did
+    data_tests: [not_null]
+    meta: { pii: identifier }
+  - name: event_ts
+    data_tests: [not_null]
+
+models:
+  - name: events
+    description: Deduplicated event log without payloads. One row per event_id.
+    columns:
+      - name: event_id
+        data_tests: [unique, not_null]
+      - name: did
+        data_tests: [not_null]
+        meta: { pii: identifier }
+      - name: kind
+        data_tests:
+          - accepted_values: { arguments: { values: ["commit", "account", "identity"] } }
+      - name: operation
+        data_tests:
+          - accepted_values: { arguments: { values: ["create", "update", "delete"] } }
+
+  - name: posts
+    description: Current posts. Contains user text, masked for the analyst role.
+    meta: { contains_pii: true }
+    columns:
+      - name: uri
+        data_tests: [unique, not_null]
+      - name: did
+        data_tests: [not_null]
+        meta: { pii: identifier }
+      - name: event_ts
+        data_tests: [not_null]
+      - name: text
+        meta: { pii: content }
+      - name: primary_lang
+        data_tests: [not_null]
+  - name: likes
+    columns: *record_columns
+  - name: reposts
+    columns: *record_columns
+  - name: follows
+    columns: *record_columns
+
+  - name: accounts
+    columns:
+      - name: did
+        data_tests: [unique, not_null]

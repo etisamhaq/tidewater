@@ -61,7 +61,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
-      KAFKA_LOG_RETENTION_HOURS: 72
+      KAFKA_LOG_RETENTION_HOURS: 23
       KAFKA_HEAP_OPTS: -Xms384m -Xmx384m
     volumes: [kafka-data:/var/lib/kafka/data]
     ports: ["29092:29092"]
@@ -70,6 +70,30 @@ services:
       interval: 10s
       retries: 30
     mem_limit: 768m
+    networks: [lake]
+
+  # ---------- query engine ----------
+  trino:
+    image: trinodb/trino:476
+    environment:
+      S3_ACCESS_KEY: lakeadmin
+      S3_SECRET_KEY: lakeadmin-secret
+      AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
+      AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+    volumes:
+      - ./infra/trino/catalog:/etc/trino/catalog:ro
+      - ./infra/trino/etc/config.properties:/etc/trino/config.properties:ro
+      - ./infra/trino/etc/jvm.config:/etc/trino/jvm.config:ro
+      - ./infra/trino/etc/node.properties:/etc/trino/node.properties:ro
+      - ./infra/trino/etc/access-control.properties:/etc/trino/access-control.properties:ro
+      - ./infra/trino/etc/rules.json:/etc/trino/rules.json:ro
+    ports: ["8080:8080"]
+    depends_on: [catalog]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
+      interval: 10s
+      retries: 30
+    mem_limit: 2g
     networks: [lake]
 
 volumes:
