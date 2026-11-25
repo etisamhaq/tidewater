@@ -1,0 +1,150 @@
+"""Iceberg catalog access and the bronze table definition."""
+
+from __future__ import annotations
+
+import json
+import logging
+
+import boto3
+import pyarrow as pa
+from botocore.exceptions import ClientError
+from pyiceberg.catalog import Catalog, load_catalog
+from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, TableAlreadyExistsError
+from pyiceberg.partitioning import PartitionField, PartitionSpec
+from pyiceberg.schema import Schema
+from pyiceberg.table import Table
+from pyiceberg.transforms import DayTransform, IdentityTransform
+from pyiceberg.types import (
+    BooleanType,
+    IntegerType,
+    LongType,
+    NestedField,
+    StringType,
+    TimestamptzType,
+)
+
+from firehose.config import Settings
+from firehose.contracts import BRONZE_SCHEMA
+
+log = logging.getLogger(__name__)
+
+OFFSETS_PROPERTY_PREFIX = "firehose.offsets."
+
+
+def catalog(s: Settings) -> Catalog:
+    return load_catalog(
+        "lake",
+        type="rest",
+        uri=s.rest_uri,
+        **{
+            "s3.endpoint": s.s3_endpoint,
+            "s3.access-key-id": s.s3_access_key,
+            "s3.secret-access-key": s.s3_secret_key,
+            "s3.region": s.s3_region,
+            "s3.path-style-access": "true",
+        },
+    )
+
+
+def ensure_bucket(s: Settings) -> None:
+    client = boto3.client(
+        "s3",
+        endpoint_url=s.s3_endpoint,
+        aws_access_key_id=s.s3_access_key,
+        aws_secret_access_key=s.s3_secret_key,
+        region_name=s.s3_region,
+    )
+    try:
+        client.head_bucket(Bucket=s.bucket)
+    except ClientError:
+        client.create_bucket(Bucket=s.bucket)
+        log.info("created bucket %s", s.bucket)
+
+
+_ARROW_TO_ICEBERG = {
+    pa.string(): StringType(),
+    pa.int32(): IntegerType(),
+    pa.int64(): LongType(),
+    pa.bool_(): BooleanType(),
+    pa.timestamp("us", tz="UTC"): TimestamptzType(),
+}
+
+
+def _assign_ids(arrow: pa.Schema) -> Schema:
+    """Iceberg schema (with field ids) from the Arrow contract: one source of truth."""
+    return Schema(
+        *(
+            NestedField(i, f.name, _ARROW_TO_ICEBERG[f.type], required=not f.nullable)
+            for i, f in enumerate(arrow, start=1)
+        )
+    )
+
+
+def ensure_bronze(cat: Catalog, s: Settings) -> Table:
+    namespace, _ = s.bronze_table.split(".", 1)
+    cat.create_namespace_if_not_exists(namespace)
+    try:
+        table = cat.load_table(s.bronze_table)
+    except NoSuchTableError:
+        schema = _assign_ids(BRONZE_SCHEMA)
+        spec = PartitionSpec(
+            PartitionField(
+                source_id=schema.find_field("event_ts").field_id,
+                field_id=1000,
+                transform=DayTransform(),
+                name="event_day",
+            ),
+            PartitionField(
+                source_id=schema.find_field("kind").field_id,
+                field_id=1001,
+                transform=IdentityTransform(),
+                name="kind",
+            ),
+        )
+        try:
+            table = _create(cat, s, schema, spec)
+        except TableAlreadyExistsError:  # another writer won the race
+            return cat.load_table(s.bronze_table)
+        log.info("created %s", s.bronze_table)
+        return table
+    # Additive schema evolution: new contract columns are added in place; a
+    # removed or retyped column fails loudly here instead of corrupting data.
+    try:
+        with table.update_schema() as upd:
+            upd.union_by_name(_assign_ids(BRONZE_SCHEMA))
+    except CommitFailedException:
+        pass  # a concurrent writer evolved it first; the reload below sees it
+    return cat.load_table(s.bronze_table)
+
+
+def _create(cat: Catalog, s: Settings, schema: Schema, spec: PartitionSpec) -> Table:
+    return cat.create_table(
+        s.bronze_table,
+        schema=schema,
+        partition_spec=spec,
+        properties={
+            "format-version": "2",
+            "write.parquet.compression-codec": "zstd",
+            "write.target-file-size-bytes": str(128 * 1024 * 1024),
+            # Trino row-level DELETE (erasure) writes position deletes
+            # instead of rewriting whole files: cheap and fast to apply,
+            # compacted away later by the maintenance job.
+            "write.delete.mode": "merge-on-read",
+            "write.update.mode": "merge-on-read",
+            "write.merge.mode": "merge-on-read",
+            "comment": "Raw Jetstream events. Contains personal data: restricted.",
+        },
+    )
+
+
+def committed_offsets(table: Table, topic: str) -> dict[int, int]:
+    raw = table.properties.get(OFFSETS_PROPERTY_PREFIX + topic)
+    return {int(k): int(v) for k, v in json.loads(raw).items()} if raw else {}
+
+
+def offsets_property(topic: str, offsets: dict[int, int]) -> dict[str, str]:
+    return {
+        OFFSETS_PROPERTY_PREFIX + topic: json.dumps(
+            {str(k): v for k, v in sorted(offsets.items())}, separators=(",", ":")
+        )
+    }

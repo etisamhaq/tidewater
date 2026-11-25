@@ -1,0 +1,48 @@
+[project]
+name = "firehose"
+version = "0.1.0"
+description = "Real-time Bluesky Jetstream lakehouse: Kafka -> Iceberg with exactly-once commits, delete propagation and measured SLOs"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "websockets==15.0.1",
+  "confluent-kafka==2.11.0",
+  "pyiceberg[pyarrow]==0.10.0",
+  "pydantic==2.11.7",
+  "prometheus-client==0.22.1",
+  "boto3==1.38.36",
+  "trino==0.335.0",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==8.4.1",
+  "ruff==0.12.1",
+]
+orchestration = [
+  "dagster==1.11.10",
+  "dagster-webserver==1.11.10",
+  "dagster-dbt==0.27.10",
+  "dbt-trino==1.9.3",
+]
+
+[project.scripts]
+firehose = "firehose.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/firehose"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: needs the docker compose stack running"]
+addopts = "-m 'not integration'"

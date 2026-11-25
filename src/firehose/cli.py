@@ -1,0 +1,195 @@
+"""`firehose <command>` entry point."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+import time
+
+from firehose.config import get_settings
+
+
+class _JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        out = {
+            "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+        }
+        if record.exc_info:
+            out["exc"] = self.formatException(record.exc_info)
+        return json.dumps(out)
+
+
+def _setup_logging() -> None:
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(_JsonFormatter())
+    logging.basicConfig(level=logging.INFO, handlers=[handler])
+    logging.getLogger("pyiceberg").setLevel(logging.WARNING)
+
+
+def cmd_init(args) -> None:
+    """Create the bucket, Kafka topics and bronze table. Safe to re-run."""
+    from confluent_kafka.admin import AdminClient, NewTopic
+
+    from firehose.lake import catalog, ensure_bronze, ensure_bucket
+
+    s = get_settings()
+    ensure_bucket(s)
+    admin = AdminClient({"bootstrap.servers": s.kafka_bootstrap})
+    existing = set(admin.list_topics(timeout=10).topics)
+    wanted = [
+        NewTopic(
+            s.raw_topic,
+            num_partitions=args.partitions,
+            replication_factor=args.rf,
+            config={"retention.ms": str(72 * 3600 * 1000), "compression.type": "producer"},
+        ),
+        NewTopic(
+            s.dlq_topic,
+            num_partitions=1,
+            replication_factor=args.rf,
+            config={"retention.ms": str(14 * 24 * 3600 * 1000)},
+        ),
+    ]
+    new = [t for t in wanted if t.topic not in existing]
+    for topic, fut in admin.create_topics(new).items() if new else []:
+        fut.result()
+        logging.info("created topic %s", topic)
+    ensure_bronze(catalog(s), s)
+    logging.info("init complete")
+
+
+def cmd_ingest(args) -> None:
+    from firehose import metrics
+    from firehose.ingest import Ingest
+
+    s = get_settings()
+    metrics.serve(s.metrics_port)
+    asyncio.run(Ingest(s).run())
+
+
+def cmd_write(args) -> None:
+    from firehose import metrics
+    from firehose.writer import LakeWriter
+
+    s = get_settings()
+    metrics.serve(s.metrics_port)
+    LakeWriter(s, topic=args.topic, table=args.table).run(max_seconds=args.max_seconds)
+
+
+def cmd_lake_metrics(args) -> None:
+    from firehose import metrics
+    from firehose.lakemetrics import loop
+
+    s = get_settings()
+    metrics.serve(s.metrics_port)
+    loop(s, interval=args.interval)
+
+
+def cmd_record(args) -> None:
+    """Save live Jetstream messages to a local JSONL file (for load tests).
+
+    The output contains real users' posts: it is written under .data/ (git
+    ignored) and must never be committed or published.
+    """
+    import websockets
+
+    s = get_settings()
+
+    async def go() -> int:
+        n, end = 0, time.monotonic() + args.seconds
+        with open(args.out, "w") as f:
+            async with websockets.connect(s.jetstream_url, max_size=None) as ws:
+                while time.monotonic() < end:
+                    f.write(await ws.recv())
+                    f.write("\n")
+                    n += 1
+        return n
+
+    n = asyncio.run(go())
+    logging.info("recorded %d events to %s", n, args.out)
+
+
+def cmd_loadgen(args) -> None:
+    """Replay a recording into a Kafka topic as fast as possible, N times over."""
+    from confluent_kafka import Producer
+
+    s = get_settings()
+    p = Producer(
+        {
+            "bootstrap.servers": s.kafka_bootstrap,
+            "linger.ms": 50,
+            "compression.type": "zstd",
+            "enable.idempotence": True,
+            "queue.buffering.max.messages": 500_000,
+        }
+    )
+    with open(args.file, "rb") as f:
+        lines = f.read().splitlines()
+    t0, n = time.monotonic(), 0
+    for rep in range(args.repeat):
+        for line in lines:
+            # Make each copy a distinct event (different rev) so dedupe in
+            # silver does not collapse the load into one copy.
+            ev = json.loads(line)
+            if rep and ev.get("kind") == "commit":
+                ev["commit"]["rev"] = f"{ev['commit']['rev']}-x{rep}"
+            while True:
+                try:
+                    p.produce(args.topic, json.dumps(ev).encode(), key=ev.get("did", "").encode())
+                    break
+                except BufferError:
+                    p.poll(0.1)
+            n += 1
+            if n % 10_000 == 0:
+                p.poll(0)
+    p.flush()
+    dt = time.monotonic() - t0
+    logging.info("produced %d events in %.1fs (%.0f/s) to %s", n, dt, n / dt, args.topic)
+
+
+def main(argv: list[str] | None = None) -> None:
+    _setup_logging()
+    ap = argparse.ArgumentParser(prog="firehose")
+    sub = ap.add_subparsers(required=True)
+
+    p = sub.add_parser("init", help="create bucket, topics and bronze table")
+    p.add_argument("--partitions", type=int, default=6)
+    p.add_argument("--rf", type=int, default=1, help="replication factor")
+    p.set_defaults(fn=cmd_init)
+
+    p = sub.add_parser("ingest", help="Jetstream -> Kafka")
+    p.set_defaults(fn=cmd_ingest)
+
+    p = sub.add_parser("write", help="Kafka -> Iceberg bronze")
+    p.add_argument("--topic")
+    p.add_argument("--table")
+    p.add_argument("--max-seconds", type=float)
+    p.set_defaults(fn=cmd_write)
+
+    p = sub.add_parser("lake-metrics", help="export lake health metrics from Trino")
+    p.add_argument("--interval", type=float, default=30)
+    p.set_defaults(fn=cmd_lake_metrics)
+
+    p = sub.add_parser("record", help="record live events to JSONL")
+    p.add_argument("--seconds", type=float, default=300)
+    p.add_argument("--out", default=".data/recording.jsonl")
+    p.set_defaults(fn=cmd_record)
+
+    p = sub.add_parser("loadgen", help="replay a recording into Kafka")
+    p.add_argument("--file", default=".data/recording.jsonl")
+    p.add_argument("--topic", default="jetstream.loadtest")
+    p.add_argument("--repeat", type=int, default=1)
+    p.set_defaults(fn=cmd_loadgen)
+
+    args = ap.parse_args(argv)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

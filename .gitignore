@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.scratch/
+.data/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+orchestration/.dagster_home/
+.env
+*.tfstate*
+.terraform/
