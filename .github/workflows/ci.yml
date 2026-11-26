@@ -54,6 +54,16 @@ jobs:
       - if: failure()
         run: docker compose logs --tail 200
 
+  airflow-dags:
+    # Builds the real Airflow image (Java, PySpark, Iceberg jars) and imports
+    # every DAG in it, so a broken import or dependency fails here, not at 00:30.
+    needs: lint-and-unit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose --profile batch build airflow-scheduler
+      - run: make test-dags
+
   images:
     needs: lint-and-unit
     runs-on: ubuntu-24.04

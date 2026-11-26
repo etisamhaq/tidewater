@@ -2,6 +2,8 @@ SHELL := /bin/bash
 DBT := cd dbt && uv run dbt
 export AWS_REQUEST_CHECKSUM_CALCULATION := when_required
 
+
+.PHONY: up-batch test-dags
 .PHONY: help setup up down nuke status test test-integration lint fmt dbt-build \
         transform maintain erasure bench kind-up kind-down dashboard
 
@@ -14,8 +16,11 @@ setup:  ## Install Python deps (uv) for dev + orchestration
 up:  ## Build images and start the whole stack (live ingest begins immediately)
 	docker compose up -d --build
 
+up-batch:  ## Also start the daily batch: Spark cluster + Airflow (UI :8088, admin/admin)
+	docker compose --profile batch up -d --build
+
 down:  ## Stop the stack, keep data
-	docker compose down
+	docker compose --profile batch down
 
 nuke:  ## Stop the stack and DELETE all data volumes
 	docker compose down -v
@@ -40,6 +45,11 @@ test-integration:  ## Exactly-once, fencing and erasure proofs (pauses the live 
 	uv run firehose init
 	uv run pytest -m integration -q; status=$$?; \
 	  docker compose start writer ingest dagster-daemon; exit $$status
+
+test-dags:  ## Every Airflow DAG imports cleanly, inside the real Airflow image
+	docker compose --profile batch run --rm --no-deps airflow-scheduler python -c \
+	  "from airflow.models import DagBag; b = DagBag('/opt/airflow/dags', include_examples=False); \
+	   assert not b.import_errors, b.import_errors; assert b.dags, 'no DAGs'; print(sorted(b.dags))"
 
 dbt-build:  ## dbt models + data tests against local Trino
 	$(DBT) build --profiles-dir .
