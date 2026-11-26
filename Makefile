@@ -61,7 +61,7 @@ dashboard:  ## Regenerate the Grafana dashboard JSON
 kind-up:  ## Deploy to a local kind cluster (stop `make up` first: ~4 GB RAM each)
 	kind create cluster --name firehose --config k8s/kind-cluster.yaml
 	docker compose build
-	kind load docker-image firehose-app:dev firehose-orchestration:dev --name firehose
+	kind load docker-image firehose-app:dev firehose-orchestration:dev firehose-catalog:dev --name firehose
 	kubectl apply -k k8s/overlays/kind
 	kubectl -n firehose wait --for=condition=complete job/init --timeout=10m
 	kubectl -n firehose rollout status deploy/writer deploy/ingest --timeout=5m

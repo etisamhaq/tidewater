@@ -1,6 +1,48 @@
-# Iceberg REST catalog (reference implementation, SQLite on a PVC). Fine for
-# one cluster; production uses the Glue Data Catalog (aws overlay) or a
-# Postgres-backed catalog such as Polaris or Lakekeeper. See ADR 0001.
+# Iceberg REST catalog backed by Postgres. The reference image ships only the
+# SQLite driver, and SQLite failed with SQLITE_BUSY under concurrent commits,
+# so docker/catalog.Dockerfile adds the Postgres driver. Production on AWS uses
+# the Glue Data Catalog instead (aws overlay). See ADR 0001.
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db
+spec:
+  selector: { app: catalog-db }
+  ports: [{ name: pg, port: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: catalog-db
+spec:
+  serviceName: catalog-db
+  replicas: 1
+  selector: { matchLabels: { app: catalog-db } }
+  template:
+    metadata:
+      labels: { app: catalog-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16.6
+          env:
+            - { name: POSTGRES_DB, value: iceberg }
+            - { name: POSTGRES_USER, value: iceberg }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: catalog-db, key: password } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports: [{ name: pg, containerPort: 5432 }]
+          readinessProbe: { exec: { command: ["pg_isready", "-U", "iceberg", "-d", "iceberg"] }, periodSeconds: 5 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 2Gi } }
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -10,12 +52,11 @@ spec:
   ports: [{ name: http, port: 8181 }]
 ---
 apiVersion: apps/v1
-kind: StatefulSet
+kind: Deployment
 metadata:
   name: catalog
 spec:
-  serviceName: catalog
-  replicas: 1
+  replicas: 1   # stateless: all state is in Postgres, so this can scale out
   selector: { matchLabels: { app: catalog } }
   template:
     metadata:
@@ -23,12 +64,12 @@ spec:
     spec:
       containers:
         - name: catalog
-          image: apache/iceberg-rest-fixture:1.9.1
-          securityContext: { runAsUser: 0 }
+          image: firehose-catalog
           env:
-            - { name: CATALOG_URI, value: "jdbc:sqlite:/catalog/catalog.db" }
-            - { name: CATALOG_JDBC_USER, value: user }
-            - { name: CATALOG_JDBC_PASSWORD, value: password }
+            - { name: CATALOG_URI, value: "jdbc:postgresql://catalog-db:5432/iceberg" }
+            - { name: CATALOG_JDBC_USER, value: iceberg }
+            - name: CATALOG_JDBC_PASSWORD
+              valueFrom: { secretKeyRef: { name: catalog-db, key: password } }
             - { name: CATALOG_WAREHOUSE, value: "s3://lake/warehouse" }
             - { name: CATALOG_IO__IMPL, value: org.apache.iceberg.aws.s3.S3FileIO }
             - { name: CATALOG_S3_ENDPOINT, value: "http://s3:8333" }
@@ -43,9 +84,3 @@ spec:
           resources:
             requests: { cpu: 100m, memory: 256Mi }
             limits: { memory: 512Mi }
-          volumeMounts: [{ name: data, mountPath: /catalog }]
-  volumeClaimTemplates:
-    - metadata: { name: data }
-      spec:
-        accessModes: [ReadWriteOnce]
-        resources: { requests: { storage: 1Gi } }

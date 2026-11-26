@@ -34,5 +34,5 @@ metadata:
   name: allow-platform-from-namespace
 spec:
   podSelector:
-    matchExpressions: [{ key: app, operator: In, values: [kafka, s3, catalog, trino] }]
+    matchExpressions: [{ key: app, operator: In, values: [kafka, s3, catalog, catalog-db, trino] }]
   ingress: [{ from: [{ podSelector: {} }] }]

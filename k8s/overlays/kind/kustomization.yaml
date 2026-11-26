@@ -1,6 +1,6 @@
 # Local cluster: the pipeline plus a self-hosted platform.
 #   kind create cluster --name firehose
-#   kind load docker-image firehose-app:dev firehose-orchestration:dev --name firehose
+#   kind load docker-image firehose-app:dev firehose-orchestration:dev firehose-catalog:dev --name firehose
 #   kubectl apply -k k8s/overlays/kind
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -11,7 +11,13 @@ resources:
   - ../../platform/s3
   - ../../platform/catalog
   - ../../platform/trino
+images:
+  - name: firehose-catalog
+    newName: firehose-catalog
+    newTag: dev
 secretGenerator:
+  - name: catalog-db
+    literals: [password=iceberg-local]
   - name: lake-credentials
     literals:
       - S3_ACCESS_KEY=lakeadmin
