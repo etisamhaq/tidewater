@@ -11,17 +11,22 @@ schema evolution. It must run on a laptop and on AWS without code changes.
 - **Iceberg** as the table format. Engine-neutral, row-level deletes
   (merge-on-read), hidden partitioning (`day(event_ts)`), snapshot expiry and
   orphan-file removal as first-class operations.
-- **REST catalog** locally (`apache/iceberg-rest-fixture`, SQLite on a volume);
+- **REST catalog** locally (`apache/iceberg-rest-fixture` plus the Postgres
+  JDBC driver, `docker/catalog.Dockerfile`, metadata in Postgres);
   **AWS Glue Data Catalog** on AWS (`CATALOG_TYPE=glue`). Both are behind
   PyIceberg's and Trino's catalog abstraction, so application code is identical.
 - **SeaweedFS** as the local S3 store.
 
 ## Consequences
-- The REST fixture is a reference implementation, not a production catalog: a
-  single SQLite file, no auth. Acceptable for one developer; production uses
-  Glue (or Polaris/Lakekeeper with Postgres). Those were not set up here: they
-  add a database, bootstrap and credential vending that the local stack does
-  not need to demonstrate the table-level behaviour.
+- The catalog first ran on SQLite (the only driver the reference image ships).
+  It worked until commits became concurrent (writer, Trino DELETE/OPTIMIZE, dbt
+  table swaps, test cleanup), then failed with `SQLITE_BUSY: database is locked`
+  and the writer could not commit. Fixed by adding the Postgres driver and
+  moving the catalog to Postgres. The migration kept all history: each table's
+  current `metadata_location` was exported from the old catalog and
+  `register_table`'d in the new one (15 tables, bronze offsets intact).
+- The reference server still has no authentication. Production uses Glue (or
+  Polaris/Lakekeeper), which also handle auth and credential vending.
 - MinIO stopped publishing container images, which is why SeaweedFS is used.
 - Recent AWS SDKs send `aws-chunked` uploads with trailing checksums by
   default. SeaweedFS 3.85 stores the chunk framing inside the object, so every
