@@ -28,8 +28,8 @@ spec:
           ports: [{ name: s3, containerPort: 8333 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8333 }, periodSeconds: 10 }
           resources:
-            requests: { cpu: 100m, memory: 256Mi }
-            limits: { memory: 512Mi }
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 1Gi }
           volumeMounts:
             - { name: data, mountPath: /data }
             - { name: config, mountPath: /etc/seaweedfs }
