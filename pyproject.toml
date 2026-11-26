@@ -42,6 +42,11 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
+[tool.ruff.lint.isort]
+# The repo's airflow/ folder holds DAGs; the airflow imports are the library.
+known-third-party = ["airflow"]
+known-first-party = ["firehose"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["integration: needs the docker compose stack running"]
