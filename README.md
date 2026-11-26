@@ -90,6 +90,128 @@ under maintenance with no restart policy; the SQLite-backed catalog failing
 with `SQLITE_BUSY` under concurrent commits (moved to Postgres, all tables
 migrated with `register_table`).
 
+## Concepts
+
+The data-engineering ideas this project puts into practice, in plain words,
+with where to find each one. A study list as much as a description.
+
+### Streaming and ingestion
+
+| Concept | What it means | Where |
+|---|---|---|
+| Event streaming (pub/sub) | Producers write events to a log; any number of consumers read them independently | Kafka `jetstream.raw` |
+| Partitioning and keys | Events with the same key go to the same partition, so their order is kept | Key = account DID, 6 partitions |
+| Consumer groups and rebalancing | Partitions are shared out among the readers of a group, and reassigned when one joins or dies | Lake writer; [benchmarks](docs/benchmarks.md) |
+| Offsets and replay | Every event has a position; a reader can rewind and read again | Table-held offsets, Jetstream cursor resume |
+| Delivery semantics | At-most-once, at-least-once or exactly-once: what a failure can do to your data | [design.md](docs/design.md#delivery-guarantees-layer-by-layer) |
+| Idempotent producer | Retries never create duplicate messages in Kafka | Ingest and DLQ producers |
+| Backpressure | When the next stage is slow, stop reading instead of running out of memory | `Ingest._produce` |
+| Dead-letter queue (DLQ) | Bad events go aside with a reason instead of stopping the pipeline | `jetstream.dlq` |
+| Data contracts | A written rule for what a valid event looks like, enforced in code | `contracts.py` (Pydantic) |
+| Schema evolution | Handling new fields and new event types without breaking | Raw JSON payload in bronze, `gold.collections_seen` |
+
+### Correctness
+
+| Concept | What it means | Where |
+|---|---|---|
+| Exactly-once processing | Each event affects the result once, even across crashes | [ADR 0002](docs/adr/0002-exactly-once-bronze.md) |
+| Atomic commit | Data and progress marker saved together, or not at all | One Iceberg commit = data files + Kafka offsets |
+| Deduplication and deterministic IDs | The same event always gets the same ID, so copies can be removed | `event_id`, `silver.events` |
+| Fencing (zombie writers) | A stale process is stopped from overwriting newer work | Writer fencing check |
+| Optimistic concurrency control | Commit, and if someone else committed first, reload and retry | Iceberg commit retries |
+| Fail-stop | Stop loudly on an impossible state instead of guessing | `OffsetRegressionError` |
+| Reconciliation | Recompute a result independently and compare | dbt tests, Spark vs Trino check |
+
+### Lakehouse and storage
+
+| Concept | What it means | Where |
+|---|---|---|
+| Lakehouse | Cheap object storage plus database features (transactions, updates, schemas) | Iceberg on S3 / SeaweedFS |
+| Medallion architecture | Bronze (raw) → silver (clean, current) → gold (aggregated) layers | `bronze`, `silver`, `gold` schemas |
+| Open table format | Table metadata on top of files so many engines can read and write safely | Apache Iceberg v2 |
+| Snapshots and time travel | Every commit is a version you can read later | `FOR VERSION AS OF`, pinned Spark input |
+| ACID transactions | Writes are all-or-nothing and isolated from readers | Iceberg commits |
+| Hidden partitioning and pruning | Data split by day, and queries skip days they do not need | `day(event_ts)` |
+| Merge-on-read deletes | Deletes recorded in small delete files and applied when reading | Erasure `DELETE`s |
+| Catalog | The service that knows where each table's current metadata is | Iceberg REST on Postgres, Glue |
+| Columnar storage | Data stored by column, compressed: fast scans of a few columns | Parquet + zstd |
+| Small-files problem and compaction | Many tiny files slow queries; merging them fixes it | Maintenance `OPTIMIZE`, [benchmarks](docs/benchmarks.md) |
+| Snapshot expiry and orphan files | Old versions and unreferenced files must be cleaned up | Maintenance job |
+| Retention policies | Data kept only as long as needed | Kafka 23 h, bronze 30 days |
+
+### Processing
+
+| Concept | What it means | Where |
+|---|---|---|
+| ELT | Load raw data first, transform inside the warehouse | Bronze → dbt models |
+| Incremental models | Process only new data each run | dbt `merge` models |
+| Lookback window | Re-read a margin of recent data so late rows are not missed | `lookback_minutes` ([ADR 0004](docs/adr/0004-incremental-models.md)) |
+| Upsert (merge) | Insert new rows and update existing ones by key | Silver models |
+| Batch, micro-batch, streaming | Daily jobs, every few minutes, continuously | Spark, Dagster/dbt, Flink |
+| Distributed SQL (MPP) | One query split across many workers | Trino |
+| Event time vs processing time | When it happened vs when we saw it | Flink uses Jetstream `time_us` |
+| Watermarks | "Events up to time T have arrived", so a window can close | Flink job |
+| Windowing and Top-N | Aggregations over time slices, then the highest ranked | 5-min sliding windows, top 10 |
+| Stateful processing and checkpoints | A stream job keeps state and snapshots it so it can recover | Flink checkpoints |
+| Transactional sink (two-phase commit) | Output becomes visible only when the checkpoint completes | Flink Kafka sink, `read_committed` |
+| Approximate vs exact counting | HyperLogLog is fast but estimates; exact distinct costs more | `approx_distinct` vs Spark `countDistinct` |
+| Idempotent backfills | Rerunning a day replaces it instead of adding a copy | `overwritePartitions()`, Airflow catchup |
+
+### Orchestration
+
+| Concept | What it means | Where |
+|---|---|---|
+| DAGs | Tasks with dependencies, run in order | Airflow `daily_batch` |
+| Asset-based orchestration | Schedule tables (assets) and their lineage, not just tasks | Dagster asset graph |
+| Sensors | Wait for a condition before running | `wait_for_complete_day` |
+| Retries with backoff | Try again after failures, waiting longer each time | Airflow and Dagster retry policies |
+| Concurrency limits | Never run two jobs that write the same tables at once | Dagster run queue |
+
+### Data quality and observability
+
+| Concept | What it means | Where |
+|---|---|---|
+| Data tests | Automatic checks on table contents (unique, not null, valid values) | 32 dbt tests |
+| Asset checks | Quality checks attached to a table in the orchestrator | Dagster checks |
+| Freshness | How old the newest data is | `firehose_lake_freshness_seconds` |
+| SLIs and SLOs | A measured number and the target it must meet | [design.md](docs/design.md#service-levels) |
+| Metrics, alerts and runbooks | Measure everything, alert on breaches, document the fix | Prometheus, Grafana, [runbooks](docs/runbooks/) |
+| Data observability | Monitoring the data itself, not just the services | `lake-metrics` exporter |
+
+### Governance and security
+
+| Concept | What it means | Where |
+|---|---|---|
+| Role-based access control (RBAC) | What each user may read or change | Trino rules: `pipeline` vs `analyst` |
+| Column masking and pseudonymization | Hide or hash sensitive columns for some users | Post text nulled, DIDs hashed |
+| PII classification | Labelling which data is personal | dbt `meta` tags |
+| Right to erasure | When a user deletes, their data is removed everywhere | [ADR 0005](docs/adr/0005-erasure.md) |
+| Logical vs physical deletion | Not readable any more vs bytes actually gone | Erasure job vs maintenance |
+| Audit trail | A record of what was deleted and when | `governance.erasure_requests` |
+| Least privilege and workload identity | Each service gets only the permissions it needs, without static keys | IRSA role (Terraform) |
+| Encryption at rest and in transit | Data encrypted on disk and on the network | KMS, S3, MSK settings |
+
+### Platform and delivery
+
+| Concept | What it means | Where |
+|---|---|---|
+| Containerization | Each service packaged with its dependencies | Dockerfiles, Compose |
+| Infrastructure as code | Cloud resources defined in files, created by a tool | Terraform |
+| Environment overlays | One base config, small changes per environment | Kustomize `kind` and `aws` |
+| CI/CD | Every push is linted, tested and built automatically | GitHub Actions |
+| Health checks, probes and restart policies | Detect broken services and restart them | Compose healthchecks, k8s probes |
+| Resource limits | Cap memory and CPU per service | `mem_limit`, k8s limits |
+| Pod security and network policies | Containers run without root powers and only allowed traffic gets in | `restricted` PSS, NetworkPolicies |
+
+### Engineering practice
+
+| Concept | What it means | Where |
+|---|---|---|
+| Failure injection (chaos testing) | Deliberately crash things to prove recovery works | SIGKILL tests, Flink crash test |
+| Benchmarking and headroom | Measure the limit, compare with real load | 24,620 vs ~250 events/s |
+| Architecture decision records | Short documents explaining each major choice and trade-off | [docs/adr](docs/adr/) |
+| Cost awareness | Design choices that keep the bill small | Single NAT, S3 endpoint, `terraform destroy` |
+
 ## Quickstart
 
 Needs Docker (with Compose v2), [uv](https://docs.astral.sh/uv/), ~6 GB free RAM.
