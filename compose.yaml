@@ -26,6 +26,24 @@ x-airflow: &airflow
     airflow-db: { condition: service_healthy }
   networks: [lake]
 
+x-flink: &flink
+  build: { context: ., dockerfile: docker/flink.Dockerfile }
+  image: firehose-flink:dev
+  profiles: [stream]
+  restart: unless-stopped
+  environment:
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: flink-jobmanager
+      rest.address: flink-jobmanager
+      taskmanager.numberOfTaskSlots: 2
+      parallelism.default: 2
+      jobmanager.memory.process.size: 900m
+      taskmanager.memory.process.size: 1400m
+      state.checkpoints.dir: file:///flink-checkpoints
+      execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+  volumes: [flink-checkpoints:/flink-checkpoints]
+  networks: [lake]
+
 x-orchestration: &orchestration
   build: { context: ., dockerfile: docker/app.Dockerfile, target: orchestration }
   image: firehose-orchestration:dev
@@ -272,6 +290,39 @@ services:
       spark-master: { condition: service_started }
     mem_limit: 2g  # scheduler + LocalExecutor tasks + the Spark driver
 
+  # ---------- real-time: Flink (profile "stream") ----------
+  flink-jobmanager:
+    <<: *flink
+    command: ["jobmanager"]
+    ports: ["8091:8081"]  # Flink UI
+    mem_limit: 1g
+
+  flink-taskmanager:
+    <<: *flink
+    command: ["taskmanager"]
+    depends_on: [flink-jobmanager]
+    mem_limit: 1600m
+
+  flink-submit:
+    <<: *flink
+    restart: "no"
+    # Submit once; skip if the job is already running (restarts are recovered
+    # by Flink from its own checkpoints, not by resubmitting).
+    command:
+      - bash
+      - -c
+      - |
+        until /opt/flink/bin/flink list -m flink-jobmanager:8081 >/dev/null 2>&1; do sleep 3; done
+        if /opt/flink/bin/flink list -r -m flink-jobmanager:8081 | grep -q trending-posts; then
+          echo "trending-posts already running"
+        else
+          grep -v '^[[:space:]]*--' /opt/flink/jobs/trending.sql > /tmp/trending.sql
+          /opt/flink/bin/sql-client.sh -f /tmp/trending.sql
+        fi
+    depends_on:
+      flink-taskmanager: { condition: service_started }
+      init: { condition: service_completed_successfully }
+
 volumes:
   s3-data:
   catalog-db:
@@ -279,6 +330,7 @@ volumes:
   dagster-home:
   prometheus-data:
   airflow-db:
+  flink-checkpoints:
 
 networks:
   lake:
