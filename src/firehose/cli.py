@@ -42,6 +42,9 @@ RAW_TOPIC_CONFIG = {
 }
 
 
+TRENDING_TOPIC = "trending.posts"
+
+
 def cmd_init(args) -> None:
     """Create the bucket, Kafka topics and bronze table. Safe to re-run."""
     from confluent_kafka.admin import AdminClient, NewTopic
@@ -58,6 +61,11 @@ def cmd_init(args) -> None:
             num_partitions=args.partitions,
             replication_factor=args.rf,
             config=RAW_TOPIC_CONFIG,
+        ),
+        # Flink output: post URIs embed the author's DID, so the same 23 h
+        # retention as the raw topic (physical-erasure target, ADR 0005).
+        NewTopic(
+            TRENDING_TOPIC, num_partitions=1, replication_factor=args.rf, config=RAW_TOPIC_CONFIG
         ),
         NewTopic(
             s.dlq_topic,
@@ -105,6 +113,44 @@ def cmd_write(args) -> None:
     s = get_settings()
     metrics.serve(s.metrics_port)
     LakeWriter(s, topic=args.topic, table=args.table).run(max_seconds=args.max_seconds)
+
+
+def cmd_trending(args) -> None:
+    """Print the latest complete window from the Flink job's output topic.
+
+    Reads with isolation.level=read_committed: the Flink sink is transactional,
+    so rows from an uncommitted (possibly aborted) checkpoint are never shown.
+    """
+    from confluent_kafka import Consumer, TopicPartition
+
+    s = get_settings()
+    c = Consumer(
+        {
+            "bootstrap.servers": s.kafka_bootstrap,
+            "group.id": "trending-cli",
+            "enable.auto.commit": False,
+            "isolation.level": "read_committed",
+        }
+    )
+    tp = TopicPartition(TRENDING_TOPIC, 0)
+    low, high = c.get_watermark_offsets(tp, timeout=10)
+    c.assign([TopicPartition(TRENDING_TOPIC, 0, max(low, high - 200))])
+    rows = []
+    while True:
+        msg = c.poll(3)
+        if msg is None:
+            break
+        if not msg.error():
+            rows.append(json.loads(msg.value()))
+    c.close()
+    if not rows:
+        raise SystemExit("no committed windows yet (the first one closes ~6 min after start)")
+    latest = max(r["window_end"] for r in rows)
+    window = sorted((r for r in rows if r["window_end"] == latest), key=lambda r: r["rank"])
+    print(f"window {window[0]['window_start']} .. {latest} (UTC)")
+    for r in window:
+        counts = f"({r['likes']} likes, {r['reposts']} reposts)"
+        print(f"{r['rank']:>2}. {r['score']:>5} {counts}  {r['post_uri']}")
 
 
 def cmd_reset_offsets(args) -> None:
@@ -221,6 +267,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--table")
     p.add_argument("--max-seconds", type=float)
     p.set_defaults(fn=cmd_write)
+
+    p = sub.add_parser("trending", help="latest trending window from the Flink job")
+    p.set_defaults(fn=cmd_trending)
 
     p = sub.add_parser("reset-offsets", help="after an offset regression (see runbook)")
     p.add_argument("--yes", action="store_true")
