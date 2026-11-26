@@ -33,8 +33,13 @@ fmt:  ## Auto-format
 test:  ## Unit tests (no services needed)
 	uv run pytest -q
 
-test-integration:  ## Exactly-once, fencing and erasure proofs (needs `make up` or the core services)
-	uv run pytest -m integration -q
+test-integration:  ## Exactly-once, fencing and erasure proofs (pauses the live writer, see below)
+	@# The erasure test runs maintenance with 0 s retention. With a live writer
+	@# that could delete files it uploaded but has not committed, so pause it.
+	docker compose stop writer ingest dagster-daemon
+	uv run firehose init
+	uv run pytest -m integration -q; status=$$?; \
+	  docker compose start writer ingest dagster-daemon; exit $$status
 
 dbt-build:  ## dbt models + data tests against local Trino
 	$(DBT) build --profiles-dir .
