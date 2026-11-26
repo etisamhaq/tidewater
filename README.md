@@ -18,6 +18,7 @@ the guarantees, and the tests that try to break them:
 | A deleted post stops being readable, then stops existing | [`test_erasure`](tests/test_erasure.py): canary post and account go through the real pipeline; after erasure no query returns them **but the bytes are still on storage**; after maintenance no Parquet file in the bucket contains them (every file decoded) |
 | Silver matches bronze, and holds nothing erased | dbt tests [`bronze_reconciles_with_silver`](dbt/tests/bronze_reconciles_with_silver.sql), [`no_erased_records_in_silver`](dbt/tests/no_erased_records_in_silver.sql), run on every transform as Dagster asset checks |
 | Spark's daily batch agrees with an independent engine | [`reconcile_with_trino`](airflow/dags/daily_batch.py): Trino recomputes every group Spark wrote, at the same Iceberg snapshot; first live day: 376 groups, 0 mismatches |
+| Real-time output survives a crash exactly once | Flink TaskManager killed and down for an hour: 69 consecutive committed windows afterwards, 0 duplicates, 0 gaps ([ADR 0009](docs/adr/0009-flink-trending.md)) |
 | A truncated or recreated topic cannot silently rewrite history | The writer stops with `OffsetRegressionError` (found on the live stack, [runbook](docs/runbooks/writer.md#offset-regression)) |
 
 ## Architecture
@@ -27,6 +28,8 @@ flowchart LR
   J[Bluesky Jetstream<br/>WebSocket] -->|cursor resume| I[ingest]
   I -->|key = DID| K[(Kafka<br/>jetstream.raw<br/>23 h retention)]
   K --> W[lake writer<br/>contract check]
+  K --> F[Flink SQL<br/>trending posts<br/>5 min sliding window]
+  F -->|exactly-once| TP[(trending.posts)]
   W -->|rejects| D[(jetstream.dlq)]
   W -->|data + offsets<br/>in one commit| B[(bronze.events<br/>Iceberg)]
   subgraph Dagster every 5 min
@@ -52,12 +55,13 @@ flowchart LR
 | Query engine | Trino 476 (distributed SQL, `MERGE`, `DELETE`, `OPTIMIZE`) |
 | Transform | dbt (incremental keyed merges), Dagster software-defined assets |
 | Batch | PySpark 3.5 on a Spark standalone cluster, orchestrated by Airflow 2.10 |
+| Real-time | Flink 1.20 SQL: event-time sliding windows, Top-N, transactional Kafka sink |
 | Quality | Pydantic envelope contract + DLQ, 32 dbt tests, Dagster asset checks |
 | Governance | Trino file-based access control, column masks, erasure with audit table |
 | Observability | Prometheus metrics from every service and from the lake itself, Grafana, alert rules with runbooks |
 | Delivery | Docker (multi-target), GitHub Actions, Kustomize (kind + AWS overlays), Terraform (VPC, EKS, MSK, S3, Glue, IRSA) |
 
-Design and trade-offs: [docs/design.md](docs/design.md) and eight
+Design and trade-offs: [docs/design.md](docs/design.md) and nine
 [ADRs](docs/adr/). Why both Airflow and Dagster: [ADR 0008](docs/adr/0008-airflow-and-spark.md). Why there is no Flink or Spark: [ADR 0006](docs/adr/0006-processing-engines.md).
 
 ## Results
@@ -73,6 +77,7 @@ Measured on one machine (22 CPUs, 15 GB RAM) against the live network on
 | Erasure latency (scheduled, steady state) | p50 151 s, p95 446 s, max 512 s over 16,002 deletes; 0 over the 15 min target |
 | Erasure latency (cold start with a 20 min backlog) | 682 deletes, all over target: kept in the table and in the docs |
 | Daily batch (PySpark) | 25 Nov: 845,382 events, 128,236 exact distinct accounts in ~27 s; Trino re-derivation 0 mismatches; approx_distinct was 1.3% low |
+| Real-time (Flink) | Top 10 posts every minute over 5 min windows; checkpoints ~66 ms; crash + 1 h outage: 0 duplicate or missing windows |
 | Compaction | 108 → 3 files, queries 1.2–3.6× faster at 179k rows |
 | Footprint | Whole stack in ≈ 4 GB RAM |
 
@@ -94,6 +99,8 @@ make setup          # Python deps
 make up             # build images, start everything; live ingest starts immediately
 make status
 make up-batch       # optional: Spark cluster + Airflow for the daily batch (~3 GB more)
+make up-stream      # optional: Flink + the trending-posts job (~2.5 GB more)
+make trending       # latest committed trending window
 ```
 
 | UI | URL |
@@ -103,6 +110,7 @@ make up-batch       # optional: Spark cluster + Airflow for the daily batch (~3 
 | Prometheus (alerts) | http://localhost:9090/alerts |
 | Airflow (daily batch, admin/admin) | http://localhost:8088 |
 | Spark master | http://localhost:8090 |
+| Flink | http://localhost:8091 |
 | Trino | `docker compose exec trino trino --user pipeline` |
 
 ```sql
@@ -148,6 +156,7 @@ dbt/                 silver + gold models, data tests
 orchestration/       Dagster asset graph, schedules, asset checks
 spark/jobs/          PySpark batch jobs
 airflow/dags/        Airflow DAGs
+flink/jobs/          Flink SQL jobs
 tests/               unit + integration (exactly-once, fencing, erasure)
 scripts/             writer and compaction benchmarks
 infra/               Trino config + access rules, Prometheus alerts, Grafana, Terraform
@@ -157,8 +166,8 @@ docs/                design, ADRs, runbooks, benchmarks
 
 ## Limitations
 
-- **No stateful stream processing.** Aggregates are 5-minute micro-batches in
-  Trino. Sub-minute windows or stream joins would need Flink ([ADR 0006](docs/adr/0006-processing-engines.md)).
+- **Flink runs one job on a session cluster** with checkpoints on a local
+  volume. Production would use the Flink Kubernetes Operator and S3 checkpoints.
 - **Writer scale-out is sub-linear** (1.2× from three writers): commits to one
   table serialize and eager rebalances stall joiners. Not needed at 99× headroom.
 - **Local auth is a demo.** Trino has no authentication locally, so the
