@@ -37,13 +37,31 @@ services:
     mem_limit: 1g
     networks: [lake]
 
-  catalog:
-    image: apache/iceberg-rest-fixture:1.9.1
+  catalog-db:
+    image: postgres:16.6
     restart: unless-stopped
     environment:
-      CATALOG_URI: jdbc:sqlite:/catalog/catalog.db
-      CATALOG_JDBC_USER: user
-      CATALOG_JDBC_PASSWORD: password
+      POSTGRES_DB: iceberg
+      POSTGRES_USER: iceberg
+      POSTGRES_PASSWORD: iceberg
+    volumes: [catalog-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U iceberg -d iceberg"]
+      interval: 5s
+      retries: 30
+    mem_limit: 256m
+    networks: [lake]
+
+  catalog:
+    build: { context: ., dockerfile: docker/catalog.Dockerfile }
+    image: firehose-catalog:dev
+    restart: unless-stopped
+    environment:
+      # Postgres, not SQLite: SQLite failed with SQLITE_BUSY under concurrent
+      # commits. See docs/adr/0001-iceberg-rest-catalog.md.
+      CATALOG_URI: jdbc:postgresql://catalog-db:5432/iceberg
+      CATALOG_JDBC_USER: iceberg
+      CATALOG_JDBC_PASSWORD: iceberg
       CATALOG_WAREHOUSE: s3://lake/warehouse
       CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
       CATALOG_S3_ENDPOINT: http://s3:8333
@@ -51,10 +69,10 @@ services:
       CATALOG_S3_ACCESS__KEY__ID: lakeadmin
       CATALOG_S3_SECRET__ACCESS__KEY: lakeadmin-secret
       AWS_REGION: us-east-1
-    user: root
-    volumes: [catalog-data:/catalog]
     ports: ["8181:8181"]
-    depends_on: { s3: { condition: service_healthy } }
+    depends_on:
+      s3: { condition: service_healthy }
+      catalog-db: { condition: service_healthy }
     mem_limit: 512m
     networks: [lake]
 
@@ -181,7 +199,7 @@ services:
 
 volumes:
   s3-data:
-  catalog-data:
+  catalog-db:
   kafka-data:
   dagster-home:
   prometheus-data:
