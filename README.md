@@ -17,6 +17,7 @@ the guarantees, and the tests that try to break them:
 | A stale second writer cannot duplicate data | [`test_zombie_writer_is_fenced`](tests/test_exactly_once.py): two writers read the same partitions; fencing fires (asserted) and the table is still exact |
 | A deleted post stops being readable, then stops existing | [`test_erasure`](tests/test_erasure.py): canary post and account go through the real pipeline; after erasure no query returns them **but the bytes are still on storage**; after maintenance no Parquet file in the bucket contains them (every file decoded) |
 | Silver matches bronze, and holds nothing erased | dbt tests [`bronze_reconciles_with_silver`](dbt/tests/bronze_reconciles_with_silver.sql), [`no_erased_records_in_silver`](dbt/tests/no_erased_records_in_silver.sql), run on every transform as Dagster asset checks |
+| Spark's daily batch agrees with an independent engine | [`reconcile_with_trino`](airflow/dags/daily_batch.py): Trino recomputes every group Spark wrote, at the same Iceberg snapshot; first live day: 376 groups, 0 mismatches |
 | A truncated or recreated topic cannot silently rewrite history | The writer stops with `OffsetRegressionError` (found on the live stack, [runbook](docs/runbooks/writer.md#offset-regression)) |
 
 ## Architecture
@@ -34,6 +35,10 @@ flowchart LR
     E --> G[dbt gold<br/>aggregates]
   end
   M[maintenance hourly<br/>OPTIMIZE, expire, orphans] -.-> B & S & G
+  subgraph Airflow daily
+    S --> X[PySpark rollup<br/>exact counts, pinned snapshot]
+    X --> R[Trino reconciliation]
+  end
   T[Trino<br/>column masks, RBAC] --- B & S & G
   P[Prometheus + Grafana<br/>9 alerts → runbooks] -.-> I & W & T
 ```
@@ -46,13 +51,14 @@ flowchart LR
 | Catalog / storage | Iceberg REST on Postgres + SeaweedFS locally; Glue + S3 on AWS |
 | Query engine | Trino 476 (distributed SQL, `MERGE`, `DELETE`, `OPTIMIZE`) |
 | Transform | dbt (incremental keyed merges), Dagster software-defined assets |
+| Batch | PySpark 3.5 on a Spark standalone cluster, orchestrated by Airflow 2.10 |
 | Quality | Pydantic envelope contract + DLQ, 32 dbt tests, Dagster asset checks |
 | Governance | Trino file-based access control, column masks, erasure with audit table |
 | Observability | Prometheus metrics from every service and from the lake itself, Grafana, alert rules with runbooks |
 | Delivery | Docker (multi-target), GitHub Actions, Kustomize (kind + AWS overlays), Terraform (VPC, EKS, MSK, S3, Glue, IRSA) |
 
-Design and trade-offs: [docs/design.md](docs/design.md) and seven
-[ADRs](docs/adr/). Why there is no Flink or Spark: [ADR 0006](docs/adr/0006-processing-engines.md).
+Design and trade-offs: [docs/design.md](docs/design.md) and eight
+[ADRs](docs/adr/). Why both Airflow and Dagster: [ADR 0008](docs/adr/0008-airflow-and-spark.md). Why there is no Flink or Spark: [ADR 0006](docs/adr/0006-processing-engines.md).
 
 ## Results
 
@@ -66,6 +72,7 @@ Measured on one machine (22 CPUs, 15 GB RAM) against the live network on
 | Bronze correctness | 894,280 of 894,280 events in the load test; 339,875 live rows, 339,875 distinct ids |
 | Erasure latency (scheduled, steady state) | p50 151 s, p95 446 s, max 512 s over 16,002 deletes; 0 over the 15 min target |
 | Erasure latency (cold start with a 20 min backlog) | 682 deletes, all over target: kept in the table and in the docs |
+| Daily batch (PySpark) | 25 Nov: 845,382 events, 128,236 exact distinct accounts in ~27 s; Trino re-derivation 0 mismatches; approx_distinct was 1.3% low |
 | Compaction | 108 → 3 files, queries 1.2–3.6× faster at 179k rows |
 | Footprint | Whole stack in ≈ 4 GB RAM |
 
@@ -86,6 +93,7 @@ Needs Docker (with Compose v2), [uv](https://docs.astral.sh/uv/), ~6 GB free RAM
 make setup          # Python deps
 make up             # build images, start everything; live ingest starts immediately
 make status
+make up-batch       # optional: Spark cluster + Airflow for the daily batch (~3 GB more)
 ```
 
 | UI | URL |
@@ -93,6 +101,8 @@ make status
 | Dagster (assets, runs, checks) | http://localhost:3000 |
 | Grafana (dashboard, anonymous) | http://localhost:3001 |
 | Prometheus (alerts) | http://localhost:9090/alerts |
+| Airflow (daily batch, admin/admin) | http://localhost:8088 |
+| Spark master | http://localhost:8090 |
 | Trino | `docker compose exec trino trino --user pipeline` |
 
 ```sql
@@ -109,6 +119,7 @@ Tests:
 make test               # unit tests, no services
 make test-integration   # crash, fencing and erasure proofs against the real stack
 make dbt-build          # models + 32 data tests
+make test-dags          # every Airflow DAG imports in the real image
 make bench              # record 3 min of live traffic, run both benchmarks
 ```
 
@@ -135,6 +146,8 @@ It renders in CI but has never run against a real account.
 src/firehose/        ingest, writer, contracts, erasure, maintenance, lake metrics, CLI
 dbt/                 silver + gold models, data tests
 orchestration/       Dagster asset graph, schedules, asset checks
+spark/jobs/          PySpark batch jobs
+airflow/dags/        Airflow DAGs
 tests/               unit + integration (exactly-once, fencing, erasure)
 scripts/             writer and compaction benchmarks
 infra/               Trino config + access rules, Prometheus alerts, Grafana, Terraform
