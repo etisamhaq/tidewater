@@ -53,7 +53,13 @@ test-integration:  ## Exactly-once, fencing and erasure proofs (pauses the live 
 	  docker compose start writer ingest dagster-daemon; exit $$status
 
 test-dags:  ## Every Airflow DAG imports cleanly, inside the real Airflow image
-	docker compose --profile batch run --rm --no-deps airflow-scheduler python -c \
+	@# No airflow-db here (--no-deps): skip the entrypoint's wait for the
+	@# metadata DB and point Airflow at a throwaway SQLite file instead.
+	docker compose --profile batch run --rm --no-deps \
+	  -e CONNECTION_CHECK_MAX_COUNT=0 \
+	  -e AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////tmp/airflow.db \
+	  -e AIRFLOW__CORE__EXECUTOR=SequentialExecutor \
+	  airflow-scheduler python -c \
 	  "from airflow.models import DagBag; b = DagBag('/opt/airflow/dags', include_examples=False); \
 	   assert not b.import_errors, b.import_errors; assert b.dags, 'no DAGs'; print(sorted(b.dags))"
 
