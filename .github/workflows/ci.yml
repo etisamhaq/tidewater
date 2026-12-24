@@ -32,6 +32,8 @@ jobs:
         run: mkdir -p $DAGSTER_HOME && uv run dagster definitions validate -m firehose_orchestration.definitions
       - name: Grafana dashboard is generated from source
         run: python infra/grafana/build_dashboard.py && git diff --exit-code infra/grafana/dashboards
+      - name: Trino access rules are generated from source
+        run: python infra/trino/build_rules.py && git diff --exit-code infra/trino/etc/rules.json k8s/platform/trino/rules.json
 
   integration:
     # The real stack: exactly-once under SIGKILL, zombie fencing, and the

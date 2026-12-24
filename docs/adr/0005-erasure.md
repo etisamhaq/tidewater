@@ -11,7 +11,9 @@ bytes.
 ## Decision
 **Policy.** A record delete erases that record. An account whose status becomes
 `deleted` or `takendown` has all of its content erased. `deactivated` and
-`suspended` are reversible and are only hidden (via `silver.accounts`). Delete
+`suspended` are reversible and are only hidden: a Trino row filter removes those
+accounts' rows for analysts, based on their status in `silver.accounts`
+(`infra/trino/build_rules.py`). Delete
 and account events are kept: they hold identifiers only and are the audit trail.
 
 **Logical erasure, < 15 min.** The erasure step runs inside every transform
