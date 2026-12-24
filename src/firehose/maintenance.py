@@ -9,8 +9,13 @@ snapshot references. Only after all three are the bytes gone.
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 import time
+from datetime import date, timedelta
+
+from trino.exceptions import TrinoQueryError
 
 from firehose.config import Settings
 from firehose.erasure import _table_exists, connect, execute
@@ -21,6 +26,15 @@ log = logging.getLogger(__name__)
 # event_log_retention_days (tests/test_retention.py checks it).
 RETENTION_DAYS = 30
 EVENT_LOGS = ["lake.bronze.events", "lake.silver.events"]
+
+# Files below this size are rewritten by compaction.
+SMALL_FILE = "96MB"
+SMALL_FILE_BYTES = 96 * 1024 * 1024
+
+
+class MaintenanceIncomplete(RuntimeError):
+    """Some partitions could not be compacted; their deleted bytes are still on storage."""
+
 
 TABLES = [
     "lake.bronze.events",
@@ -51,6 +65,108 @@ def file_stats(conn, table: str) -> tuple[int, int, float]:
     return int(rows[0][0]), int(rows[0][1]), float(rows[0][2])
 
 
+def _partitioning(conn, table: str) -> list[str] | None:
+    """The table's partition transforms, e.g. ['day(event_ts)', 'kind']; [] if unpartitioned."""
+    ddl = execute(conn, f"SHOW CREATE TABLE {table}")[0][0]
+    m = re.search(r"partitioning = ARRAY\[([^\]]*)\]", ddl)
+    return [x.strip().strip("'") for x in m.group(1).split(",")] if m else []
+
+
+def _column_types(conn, table: str) -> dict[str, str]:
+    _, schema, name = table.split(".")
+    rows = execute(
+        conn,
+        "SELECT column_name, data_type FROM lake.information_schema.columns "
+        f"WHERE table_schema = '{schema}' AND table_name = '{name}'",
+    )
+    return dict(rows)
+
+
+def _literal(value, sql_type: str) -> str:
+    if sql_type == "date":
+        return f"DATE '{value}'"
+    if sql_type.startswith(("varchar", "char")):
+        return "'" + str(value).replace("'", "''") + "'"
+    if sql_type == "boolean":
+        return "true" if value else "false"
+    return str(value)
+
+
+def _predicate(transform: str, value, types: dict[str, str]) -> str | None:
+    """SQL that selects one partition value, or None if the transform is not handled."""
+    m = re.fullmatch(r"day\((\w+)\)", transform)
+    if m:
+        col, d = m.group(1), date.fromisoformat(str(value))
+        return (
+            f"{col} >= TIMESTAMP '{d} 00:00:00 UTC' "
+            f"AND {col} < TIMESTAMP '{d + timedelta(days=1)} 00:00:00 UTC'"
+        )
+    if re.fullmatch(r"\w+", transform) and transform in types:
+        if value is None:
+            return f"{transform} IS NULL"
+        return f"{transform} = {_literal(value, types[transform])}"
+    return None
+
+
+def compaction_targets(conn, table: str) -> list[str] | None:
+    """One WHERE clause per partition that needs compaction, partitions with
+    delete files first (they hold erased bytes). None: compact the whole table
+    in one statement (unpartitioned, or a transform this does not handle)."""
+    transforms = _partitioning(conn, table)
+    if not transforms:
+        return None
+    types = _column_types(conn, table)
+    cat, schema, name = table.split(".")
+    rows = execute(
+        conn,
+        f"""SELECT json_format(CAST(partition AS JSON)),
+                   count_if(content <> 0),
+                   count_if(content = 0 AND file_size_in_bytes < {SMALL_FILE_BYTES})
+            FROM {cat}.{schema}."{name}$files"
+            GROUP BY 1
+            HAVING count_if(content <> 0) > 0
+                OR count_if(content = 0 AND file_size_in_bytes < {SMALL_FILE_BYTES}) > 1
+            ORDER BY 2 DESC, 3 DESC""",
+    )
+    targets = []
+    for part_json, _, _ in rows:
+        values = list(json.loads(part_json).values())
+        if len(values) != len(transforms):
+            return None
+        preds = [_predicate(t, v, types) for t, v in zip(transforms, values, strict=True)]
+        if any(p is None for p in preds):
+            return None
+        targets.append(" AND ".join(preds))
+    return targets
+
+
+def compact(conn, table: str) -> list[str]:
+    """Compact the table one partition at a time; returns the partitions that failed.
+
+    Per partition, not one statement for the table: a whole-table OPTIMIZE has
+    to fit every rewritten partition into one query's memory, and after an
+    outage or a burst (one day of bronze held 80 small files, 500 MB of JSON)
+    that exceeds Trino's limit and the run fails, leaving every partition,
+    including those holding erased rows, uncompacted. A partition that is too
+    large on its own is skipped and reported; the rest still compact.
+    """
+    alter = f"ALTER TABLE {table} EXECUTE optimize(file_size_threshold => '{SMALL_FILE}')"
+    targets = compaction_targets(conn, table)
+    if targets is None:
+        execute(conn, alter)
+        return []
+    failed = []
+    for where in targets:
+        try:
+            execute(conn, f"{alter} WHERE {where}")
+        except TrinoQueryError as e:
+            if e.error_type != "INSUFFICIENT_RESOURCES":
+                raise
+            log.warning("%s: partition %s too large to compact: %s", table, where, e.error_name)
+            failed.append(where)
+    return failed
+
+
 def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) -> dict:
     conn = connect(s)
     report = {}
@@ -70,7 +186,7 @@ def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) 
         t0 = time.monotonic()
         before = file_stats(conn, table)
         alter = f"ALTER TABLE {table} EXECUTE"
-        execute(conn, f"{alter} optimize(file_size_threshold => '96MB')")
+        failed = compact(conn, table)
         execute(conn, f"{alter} expire_snapshots(retention_threshold => '{retention}')")
         execute(conn, f"{alter} remove_orphan_files(retention_threshold => '{retention}')")
         after = file_stats(conn, table)
@@ -78,6 +194,7 @@ def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) 
             "before": before,
             "after": after,
             "seconds": round(time.monotonic() - t0, 2),
+            "failed_partitions": failed,
         }
         log.info(
             "%s files %s -> %s (data, delete, avg MB) in %.1fs",
@@ -86,4 +203,9 @@ def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) 
             after,
             time.monotonic() - t0,
         )
+    # Expiry and orphan removal still ran for every table; fail the run so the
+    # skipped partitions (whose erased bytes are still on storage) are seen.
+    incomplete = {t: r["failed_partitions"] for t, r in report.items() if r["failed_partitions"]}
+    if incomplete:
+        raise MaintenanceIncomplete(f"partitions not compacted: {incomplete}")
     return report
