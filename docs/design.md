@@ -117,9 +117,30 @@ analysts can still join likes to posts. Post text and content ids are null.
 Rows of `deactivated` and `suspended` accounts are filtered out (ADR 0005).
 `tests/test_access.py` checks all of this against the running stack.
 
-Locally Trino has no authentication, so the user name is self-declared. That is
-a demo of the policy, not a security boundary; production needs TLS plus OAuth2
-or password authentication in front of the same rules.
+People are authorised by group, not by name: rules match the `analysts`
+group, and membership is a file in Git (`infra/trino/etc/groups.txt`), so
+access is granted or revoked by a reviewed PR. Service identities (`pipeline`,
+`admin`, `monitoring`) are matched by user. `scripts/check_pii.py` fails CI if
+a dbt column has no `meta.pii` classification (identifier, content, none), or
+if an identifier or content column is readable by analysts without a mask.
+
+**Access audit.** Every completed query is published by Trino's Kafka event
+listener and landed exactly once in `governance.query_log` (400 days): user,
+client, resource group, the tables and columns read, and a SHA-256 of the query
+text but never the text, which can contain identifiers. "Who read silver.posts
+last week" is a query ([runbook](runbooks/audit.md)). Retention of every copy is
+in [retention.md](retention.md).
+
+**Authentication.** Locally Trino has no authentication and the user name is
+self-declared, so every port is published on 127.0.0.1 only. On AWS Trino
+serves HTTPS only (cert-manager, a cluster CA) and authenticates everyone:
+people with the organisation's OIDC provider (OAuth2), workloads with their own
+projected Kubernetes service-account token, verified against the EKS cluster's
+OIDC keys and mapped to a Trino user (`k8s/aws/trino/user-mapping.json`: Dagster
+to `pipeline`, lake-metrics to `monitoring`, any other service account denied).
+MSK accepts TLS only. Secrets (OIDC client, Trino's internal secret, the
+pseudonym key) come from AWS Secrets Manager through External Secrets; only the
+writer, audit and init jobs and Trino have an IAM role for the lake.
 
 ## Capacity
 
