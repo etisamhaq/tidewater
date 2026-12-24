@@ -9,10 +9,10 @@ resources:
 images:
   - name: firehose-app
     newName: ghcr.io/etisamhaq/tidewater/runtime
-    newTag: GIT_SHA
+    newTag: 444f7ca63be011eac579dc88a400cf97ccb35e1c
   - name: firehose-orchestration
     newName: ghcr.io/etisamhaq/tidewater/orchestration
-    newTag: GIT_SHA
+    newTag: 444f7ca63be011eac579dc88a400cf97ccb35e1c
 configMapGenerator:
   - name: firehose-config
     behavior: merge
