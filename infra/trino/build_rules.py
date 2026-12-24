@@ -3,7 +3,13 @@
 Writes the same rules.json for Compose (infra/trino/etc) and Kubernetes
 (k8s/platform/trino); CI fails if either copy differs from this file's output.
 
-Policy for the `analyst` role (docs/design.md#access-control):
+Rules for people match groups, not user names: Trino's file group provider
+(groups.txt, in Git, so access is granted by a reviewed PR) puts users in
+`analysts`. Locally the `analyst` user is the only member; on AWS the members
+are people's SSO identities. Service identities (pipeline, admin, monitoring)
+are matched by user.
+
+Policy for the `analysts` group (docs/design.md#access-control):
 * bronze and governance: denied;
 * identifiers (DIDs, at:// URIs): keyed HMAC-SHA256, hex. Keyed because DIDs
   are public: an unkeyed hash is reversed by hashing a list of known DIDs. The
@@ -23,6 +29,7 @@ TARGETS = [ROOT / "infra/trino/etc/rules.json", ROOT / "k8s/platform/trino/rules
 HIDDEN_STATUSES = ("deactivated", "suspended")
 KEY = "(SELECT key_hex FROM lake.governance.pseudonym_key)"
 AS_PIPELINE = {"user": "pipeline"}
+ANALYSTS = "analysts"
 
 
 def pseudonym(col: str) -> dict:
@@ -70,7 +77,7 @@ def rules() -> dict:
     # First match wins: specific gold tables before the gold-wide rule.
     for (schema, table), (hide, masks) in ANALYST_TABLES.items():
         rule = {
-            "user": "analyst",
+            "group": ANALYSTS,
             "catalog": "lake",
             "schema": schema,
             "table": table,
@@ -83,11 +90,11 @@ def rules() -> dict:
         if schema == "gold" and table == "post_engagement_7d":
             # Other gold tables hold aggregates only.
             tables.append(
-                {"user": "analyst", "catalog": "lake", "schema": "gold", "privileges": ["SELECT"]}
+                {"group": ANALYSTS, "catalog": "lake", "schema": "gold", "privileges": ["SELECT"]}
             )
     tables.append(
         {
-            "user": "analyst",
+            "group": ANALYSTS,
             "catalog": "lake",
             "schema": "information_schema",
             "privileges": ["SELECT"],
@@ -96,14 +103,14 @@ def rules() -> dict:
     return {
         "catalogs": [
             {"user": "admin|pipeline", "catalog": ".*", "allow": "all"},
-            {"user": "analyst", "catalog": "lake", "allow": "read-only"},
+            {"group": ANALYSTS, "catalog": "lake", "allow": "read-only"},
             {"catalog": "system", "allow": "read-only"},
             {"catalog": "lake|system", "allow": "none"},
         ],
         "schemas": [
             {"user": "admin|pipeline", "owner": True},
             {
-                "user": "analyst",
+                "group": ANALYSTS,
                 "catalog": "lake",
                 "schema": "gold|silver|information_schema",
                 "owner": False,

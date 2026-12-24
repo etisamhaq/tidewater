@@ -17,6 +17,7 @@ from datetime import date, timedelta
 
 from trino.exceptions import TrinoQueryError
 
+from firehose.audit import AUDIT_RETENTION_DAYS
 from firehose.config import Settings
 from firehose.erasure import _table_exists, connect, execute
 
@@ -50,6 +51,7 @@ TABLES = [
     "lake.gold.daily_rollup",
     "lake.governance.erasure_requests",
     "lake.governance.erasure_runs",
+    "lake.governance.query_log",
 ]
 
 
@@ -180,6 +182,13 @@ def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) 
                 f"DELETE FROM {log_table} WHERE event_ts < "
                 f"date_trunc('day', current_timestamp - INTERVAL '{RETENTION_DAYS}' DAY)",
             )
+    # The access audit keeps its own, longer retention (firehose.audit).
+    if _table_exists(conn, "lake.governance.query_log"):
+        execute(
+            conn,
+            "DELETE FROM lake.governance.query_log WHERE created_at < "
+            f"date_trunc('day', current_timestamp - INTERVAL '{AUDIT_RETENTION_DAYS}' DAY)",
+        )
     for table in tables or TABLES:
         if not _table_exists(conn, table):
             continue

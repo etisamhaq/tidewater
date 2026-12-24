@@ -67,6 +67,11 @@ class Translator(DagsterDbtTranslator):
 
 @dbt_assets(manifest=dbt_project.manifest_path, dagster_dbt_translator=Translator())
 def lake_models(context: AssetExecutionContext, dbt: DbtCliResource):
+    # Deployed, dbt authenticates to Trino with the pod's projected service
+    # account token (dbt profile target prod). The kubelet rotates the file, so
+    # read it fresh for every run.
+    if token_file := os.environ.get("TRINO_JWT_FILE"):
+        os.environ["TRINO_JWT"] = Path(token_file).read_text().strip()
     yield from dbt.cli(["build"], context=context).stream()
 
 
@@ -133,7 +138,7 @@ def bronze_fresh_and_caught_up() -> AssetCheckResult:
     )[0][0]
     table = catalog(s).load_table(s.bronze_table)
     stored = committed_offsets(table, s.raw_topic)
-    c = Consumer({"bootstrap.servers": s.kafka_bootstrap, "group.id": "dagster-check"})
+    c = Consumer({**s.kafka_client, "group.id": "dagster-check"})
     try:
         lag = sum(
             c.get_watermark_offsets(TopicPartition(s.raw_topic, p), timeout=10)[1] - o

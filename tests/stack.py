@@ -23,9 +23,14 @@ def produce(s, events: list[dict]) -> None:
 
 
 def write_until(s, predicate, timeout=120) -> None:
-    env = os.environ | {"WRITER_BATCH_SECONDS": "2", "METRICS_PORT": "29999"}
+    run_until(["write"], predicate, timeout, {"WRITER_BATCH_SECONDS": "2"})
+
+
+def run_until(command: list[str], predicate, timeout=120, env: dict | None = None) -> None:
+    """Run a firehose command until predicate() holds, then stop it."""
+    env = os.environ | {"METRICS_PORT": "29999"} | (env or {})
     proc = subprocess.Popen(
-        [sys.executable, "-m", "firehose.cli", "write"],
+        [sys.executable, "-m", "firehose.cli", *command],
         env=env,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -36,7 +41,7 @@ def write_until(s, predicate, timeout=120) -> None:
             if predicate():
                 return
             time.sleep(2)
-        raise TimeoutError("writer did not land the events")
+        raise TimeoutError(f"firehose {' '.join(command)}: condition not met in {timeout}s")
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(60)

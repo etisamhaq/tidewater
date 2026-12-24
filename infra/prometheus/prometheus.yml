@@ -10,6 +10,8 @@ scrape_configs:
     static_configs: [{ targets: ["ingest:9100"] }]
   - job_name: writer
     static_configs: [{ targets: ["writer:9100"] }]
+  - job_name: audit
+    static_configs: [{ targets: ["audit:9100"] }]
   - job_name: lake
     scrape_interval: 30s
     static_configs: [{ targets: ["lake-metrics:9100"] }]

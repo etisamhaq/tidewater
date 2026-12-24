@@ -57,6 +57,12 @@ LAKE_COLLECTIONS_SEEN = Gauge(
     "firehose_lake_collections_seen", "Distinct record collections ever observed"
 )
 LAKE_SCRAPE_ERRORS = Counter("firehose_lake_scrape_errors_total", "Failed lake metric queries")
+AUDIT_ROWS = Counter(
+    "firehose_audit_queries_total", "Trino queries recorded in governance.query_log"
+)
+AUDIT_LAST_COMMIT = Gauge(
+    "firehose_audit_last_commit_timestamp", "When the audit consumer last committed to the lake"
+)
 
 
 def serve(port: int) -> None:

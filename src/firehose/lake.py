@@ -20,6 +20,7 @@ from pyiceberg.types import (
     BooleanType,
     DoubleType,
     IntegerType,
+    ListType,
     LongType,
     NestedField,
     StringType,
@@ -98,13 +99,19 @@ ERASURE_RUNS_SCHEMA = pa.schema(
 
 
 def _assign_ids(arrow: pa.Schema) -> Schema:
-    """Iceberg schema (with field ids) from the Arrow contract: one source of truth."""
-    return Schema(
-        *(
-            NestedField(i, f.name, _ARROW_TO_ICEBERG[f.type], required=not f.nullable)
-            for i, f in enumerate(arrow, start=1)
-        )
-    )
+    """Iceberg schema (with field ids) from the Arrow contract: one source of truth.
+
+    Top-level fields get ids 1..n; list elements get ids after them."""
+    next_id = len(arrow) + 1
+    fields = []
+    for i, f in enumerate(arrow, start=1):
+        if pa.types.is_list(f.type):
+            kind = ListType(next_id, _ARROW_TO_ICEBERG[f.type.value_type], element_required=False)
+            next_id += 1
+        else:
+            kind = _ARROW_TO_ICEBERG[f.type]
+        fields.append(NestedField(i, f.name, kind, required=not f.nullable))
+    return Schema(*fields)
 
 
 def ensure_bronze(cat: Catalog, s: Settings) -> Table:
@@ -196,6 +203,32 @@ def ensure_governance(cat: Catalog) -> None:
         except TableAlreadyExistsError:
             pass
     ensure_pseudonym_key(cat)
+    ensure_query_log(cat)
+
+
+def ensure_query_log(cat: Catalog) -> None:
+    """The access audit table (firehose.audit), partitioned by day."""
+    from firehose.audit import QUERY_LOG_SCHEMA, QUERY_LOG_TABLE
+
+    schema = _assign_ids(QUERY_LOG_SCHEMA)
+    spec = PartitionSpec(
+        PartitionField(
+            source_id=schema.find_field("created_at").field_id,
+            field_id=1000,
+            transform=DayTransform(),
+            name="created_day",
+        )
+    )
+    try:
+        cat.create_table(
+            QUERY_LOG_TABLE,
+            schema=schema,
+            partition_spec=spec,
+            properties={"format-version": "2", "write.delete.mode": "merge-on-read"},
+        )
+        log.info("created %s", QUERY_LOG_TABLE)
+    except TableAlreadyExistsError:
+        pass
 
 
 PSEUDONYM_KEY_TABLE = "governance.pseudonym_key"

@@ -384,6 +384,30 @@ in `docs/benchmarks.md`.
 query answers "who read silver.posts last week", including reads made through
 Superset (attributed to the person, not to a shared service account).
 
+**Status (Dec 2026): done in the repository, except where noted.**
+Access audit: Trino's Kafka event listener publishes every completed query;
+`firehose audit` lands it exactly once in `governance.query_log` (who, client,
+resource group, tables and columns read; a hash of the query text, never the
+text; 400 days), with an alert when it stalls and an integration test that an
+analyst's read is recorded. People are authorised by group from a reviewed
+`groups.txt`; every dbt column is classified (`meta.pii`) and CI fails on an
+unclassified column or an unmasked personal column readable by analysts.
+Retention of every copy is written down (`docs/retention.md`). On AWS: Trino
+HTTPS-only with OIDC sign-in for people and service-account JWTs for
+workloads (each workload its own identity, unknown service accounts denied),
+MSK TLS-only, secrets from Secrets Manager via External Secrets, cert-manager
+for certificates, a separate IAM role per workload that touches the lake.
+Locally every port is bound to 127.0.0.1.
+*Decided differently:* the Trino OPA authorizer is not adopted. The file rules
+are generated from code, tested end to end against Trino in CI
+(`test_access.py`) and cross-checked against the dbt classification; OPA would
+add a server and a second policy language for the same rules. Revisit if
+policies need data from outside Trino.
+*Not yet:* Superset user impersonation and its cache TTL (Superset itself is not
+deployed yet); OpenLineage (column-level reads are already in the audit log;
+lineage needs a backend such as Marquez, deferred); OIDC in front of Grafana,
+Dagster and Argo CD (configuration at deployment, phase 2).
+
 ### Phase 4: Data platform depth (3–4 weeks)
 
 - **Historical backfill.** Fetch account repositories from the AT Protocol

@@ -1,4 +1,6 @@
 # Local stack. Memory limits are deliberate: the whole thing must fit in ~6 GB.
+# Ports are published on 127.0.0.1 only: locally nothing authenticates (Trino
+# trusts the user name it is given), so nothing may be reachable from the network.
 name: firehose
 
 x-app: &app
@@ -66,7 +68,7 @@ services:
     volumes:
       - s3-data:/data
       - ./infra/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
-    ports: ["8333:8333"]
+    ports: ["127.0.0.1:8333:8333"]
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/healthz >/dev/null 2>&1 || exit 1"]
       interval: 5s
@@ -108,7 +110,7 @@ services:
       CATALOG_S3_ACCESS__KEY__ID: lakeadmin
       CATALOG_S3_SECRET__ACCESS__KEY: lakeadmin-secret
       AWS_REGION: us-east-1
-    ports: ["8181:8181"]
+    ports: ["127.0.0.1:8181:8181"]
     depends_on:
       s3: { condition: service_healthy }
       catalog-db: { condition: service_healthy }
@@ -137,7 +139,7 @@ services:
       KAFKA_HEAP_OPTS: -Xms384m -Xmx384m
       KAFKA_LOG_DIRS: /var/lib/kafka/data  # image default is /tmp: data lost on recreate
     volumes: [kafka-data:/var/lib/kafka/data]
-    ports: ["29092:29092"]
+    ports: ["127.0.0.1:29092:29092"]
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 10s
@@ -154,6 +156,7 @@ services:
       S3_SECRET_KEY: lakeadmin-secret
       AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
       AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+      KAFKA_BOOTSTRAP: kafka:9092  # access-audit events (event-listener.properties)
     volumes:
       - ./infra/trino/catalog:/etc/trino/catalog:ro
       - ./infra/trino/etc/config.properties:/etc/trino/config.properties:ro
@@ -164,8 +167,17 @@ services:
       # Admission control: pipeline queries never queue behind dashboards.
       - ./infra/trino/etc/resource-groups.properties:/etc/trino/resource-groups.properties:ro
       - ./infra/trino/etc/resource-groups.json:/etc/trino/resource-groups.json:ro
-    ports: ["8080:8080"]
-    depends_on: [catalog]
+      # Access audit: every completed query is published to Kafka (who, which
+      # tables and columns); `firehose audit` lands it in governance.query_log.
+      - ./infra/trino/etc/event-listener.properties:/etc/trino/event-listener.properties:ro
+      - ./infra/trino/etc/kafka-client.properties:/etc/trino/kafka-client.properties:ro
+      - ./infra/trino/etc/group-provider.properties:/etc/trino/group-provider.properties:ro
+      - ./infra/trino/etc/groups.txt:/etc/trino/groups.txt:ro
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      catalog: { condition: service_started }
+      # init creates trino.query-completed, which the audit listener needs.
+      init: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
       interval: 10s
@@ -194,6 +206,13 @@ services:
     depends_on: { init: { condition: service_completed_successfully } }
     mem_limit: 768m
 
+  audit:
+    <<: *app
+    command: ["audit"]
+    depends_on:
+      init: { condition: service_completed_successfully }
+    mem_limit: 256m
+
   lake-metrics:
     <<: *app
     command: ["lake-metrics", "--interval", "30"]
@@ -203,7 +222,7 @@ services:
   dagster-webserver:
     <<: *orchestration
     entrypoint: ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "firehose_orchestration.definitions"]
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"]
     mem_limit: 768m
 
   dagster-daemon:
@@ -219,7 +238,7 @@ services:
     volumes:
       - ./infra/prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
     depends_on: [alertmanager, kafka-exporter, catalog-db-exporter]
     mem_limit: 512m
     networks: [lake]
@@ -251,7 +270,7 @@ services:
     volumes:
       - ./infra/loki/loki.yml:/etc/loki/loki.yml:ro
       - loki-data:/loki
-    ports: ["3100:3100"]
+    ports: ["127.0.0.1:3100:3100"]
     mem_limit: 256m
     networks: [lake]
 
@@ -272,7 +291,7 @@ services:
     command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager"]
     volumes:
       - ./infra/alertmanager:/etc/alertmanager:ro
-    ports: ["9093:9093"]
+    ports: ["127.0.0.1:9093:9093"]
     mem_limit: 128m
     networks: [lake]
 
@@ -287,7 +306,7 @@ services:
     volumes:
       - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
-    ports: ["3001:3000"]
+    ports: ["127.0.0.1:3001:3000"]
     depends_on: [prometheus]
     mem_limit: 256m
     networks: [lake]
@@ -298,7 +317,7 @@ services:
     profiles: [batch]
     restart: unless-stopped
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
-    ports: ["8090:8080"]  # Spark master UI
+    ports: ["127.0.0.1:8090:8080"]  # Spark master UI
     mem_limit: 512m
     networks: [lake]
 
@@ -335,7 +354,7 @@ services:
   airflow-webserver:
     <<: *airflow
     command: ["webserver"]
-    ports: ["8088:8080"]
+    ports: ["127.0.0.1:8088:8080"]
     depends_on:
       airflow-init: { condition: service_completed_successfully }
     mem_limit: 1g
@@ -353,7 +372,7 @@ services:
   flink-jobmanager:
     <<: *flink
     command: ["jobmanager"]
-    ports: ["8091:8081"]  # Flink UI
+    ports: ["127.0.0.1:8091:8081"]  # Flink UI
     mem_limit: 1g
 
   flink-taskmanager:

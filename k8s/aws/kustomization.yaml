@@ -11,6 +11,9 @@ resources:
   - ../platform/trino
   - ../monitoring
   - serviceaccount.yaml
+  - trino/serviceaccounts.yaml
+  - trino/certificate.yaml
+  - trino/external-secrets.yaml
 images:
   - name: firehose-app
     newName: ghcr.io/etisamhaq/tidewater/runtime
@@ -29,9 +32,24 @@ configMapGenerator:
       - LAKE_BUCKET=REPLACE_WITH_terraform_output_lake_bucket
       # kube-prometheus-stack's Alertmanager, for the Dagster run-failure sensor.
       - ALERTMANAGER_URL=http://kube-prometheus-stack-alertmanager.monitoring:9093
+      # MSK requires TLS between clients and brokers (infra/terraform kafka.tf).
+      - KAFKA_SECURITY_PROTOCOL=SSL
+      # Trino over TLS with each workload's own token (trino-clients.yaml).
+      - TRINO_HOST=trino
+      - TRINO_PORT=8443
+      - TRINO_JWT_FILE=/var/run/secrets/trino/token
+      - TRINO_CA_FILE=/etc/trino-ca/ca.crt
+      - DBT_TARGET=prod
+      # The EKS cluster's OIDC issuer (terraform output), whose keys verify
+      # the workloads' tokens in Trino.
+      - EKS_OIDC_ISSUER=REPLACE_WITH_terraform_output_oidc_issuer
+      - EKS_OIDC_JWKS_URL=REPLACE_WITH_terraform_output_oidc_issuer/keys
   - name: trino-catalog
     behavior: replace
     files: [trino/lake.properties]
+  - name: trino-etc
+    behavior: merge
+    files: [trino/config.properties, trino/user-mapping.json, trino/kafka-client.properties]
 secretGenerator:
   # Empty: pods authenticate to S3 and Glue with their IAM role (IRSA).
   - name: lake-credentials
@@ -52,3 +70,17 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 2
+  - target: { kind: Deployment, name: ingest }
+    patch: |
+      - op: replace
+        path: /spec/template/spec/serviceAccountName
+        value: ingest
+  # firehose init stores the pseudonym key from Secrets Manager, not a random one.
+  - target: { kind: Job, name: init }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/envFrom/-
+        value: { secretRef: { name: pseudonym-key } }
+  # After the blanket serviceAccountName above: per-workload identities.
+  - path: trino/patch-trino.yaml
+  - path: trino-clients.yaml

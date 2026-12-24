@@ -6,7 +6,7 @@ groups:
       # A dead process exports nothing, so alerts computed from its own metrics
       # go silent exactly when they matter. These fire from Prometheus' view.
       - alert: ServiceDown
-        expr: up{job=~"ingest|writer|trino|kafka|catalog-db"} == 0
+        expr: up{job=~"ingest|writer|audit|trino|kafka|catalog-db"} == 0
         for: 2m
         labels: { severity: page }
         annotations:
@@ -98,6 +98,14 @@ groups:
         annotations:
           summary: bronze has {{ $value }} small files; is maintenance running?
           runbook: docs/runbooks/maintenance.md#small-files
+
+      - alert: QueryAuditStalled
+        expr: firehose_lake_freshness_seconds{table="governance.query_log"} > 900
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: No Trino query has reached the access audit for {{ $value | humanizeDuration }}
+          runbook: docs/runbooks/audit.md
 
       - alert: LakeMetricsFailing
         expr: increase(firehose_lake_scrape_errors_total[15m]) > 3

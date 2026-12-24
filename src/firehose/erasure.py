@@ -22,11 +22,13 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 import trino
+import trino.auth
 from pyarrow import fs
 
 from firehose.config import Settings
@@ -123,6 +125,19 @@ class RunResult:
 
 
 def connect(s: Settings, user: str | None = None) -> trino.dbapi.Connection:
+    """A Trino connection. With TRINO_JWT_FILE set (deployed), authenticate with
+    that token over TLS; the file is re-read on every connect because the
+    kubelet rotates projected tokens. Locally, plain HTTP with a user name."""
+    if s.trino_jwt_file:
+        token = Path(s.trino_jwt_file).read_text().strip()
+        return trino.dbapi.connect(
+            host=s.trino_host,
+            port=s.trino_port,
+            catalog="lake",
+            http_scheme="https",
+            auth=trino.auth.JWTAuthentication(token),
+            verify=s.trino_ca_file or True,
+        )
     return trino.dbapi.connect(
         host=s.trino_host, port=s.trino_port, user=user or s.trino_user, catalog="lake"
     )

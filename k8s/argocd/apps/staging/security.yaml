@@ -1,0 +1,65 @@
+# Cluster security add-ons for staging: cert-manager (TLS certificates, the
+# cluster CA) and External Secrets (AWS Secrets Manager -> Kubernetes secrets).
+# Sync wave -1: they must exist before the pipeline, whose Trino needs both.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cert-manager-staging
+  namespace: argocd
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  project: platform
+  source:
+    repoURL: https://charts.jetstack.io
+    chart: cert-manager
+    targetRevision: "v1.*"
+    helm:
+      valuesObject:
+        crds: { enabled: true }
+        # Trino reads one PEM with key and certificate (CombinedPEM output).
+        featureGates: AdditionalCertificateOutputFormats=true
+        webhook: { featureGates: AdditionalCertificateOutputFormats=true }
+  destination: { server: https://kubernetes.default.svc, namespace: cert-manager }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: external-secrets-staging
+  namespace: argocd
+  annotations: { argocd.argoproj.io/sync-wave: "-2" }
+spec:
+  project: platform
+  source:
+    repoURL: https://charts.external-secrets.io
+    chart: external-secrets
+    targetRevision: "0.*"
+    helm:
+      valuesObject:
+        serviceAccount:
+          name: external-secrets
+          annotations:
+            eks.amazonaws.com/role-arn: REPLACE_WITH_staging_external_secrets_role_arn
+  destination: { server: https://kubernetes.default.svc, namespace: external-secrets }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-security-staging
+  namespace: argocd
+  annotations: { argocd.argoproj.io/sync-wave: "-1" }
+spec:
+  project: platform
+  source:
+    repoURL: https://github.com/etisamhaq/tidewater.git
+    targetRevision: main
+    path: k8s/argocd/cluster
+  destination: { server: https://kubernetes.default.svc, namespace: cert-manager }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [SkipDryRunOnMissingResource=true]

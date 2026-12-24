@@ -11,6 +11,10 @@ configMapGenerator:
       - rules.json
       - resource-groups.properties
       - resource-groups.json
+      - event-listener.properties
+      - kafka-client.properties
+      - group-provider.properties
+      - groups.txt
   - name: trino-catalog
     files:
       - lake.properties

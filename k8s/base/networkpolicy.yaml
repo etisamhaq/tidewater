@@ -14,7 +14,7 @@ metadata:
   name: allow-metrics-scrape
 spec:
   podSelector:
-    matchExpressions: [{ key: app, operator: In, values: [ingest, writer, lake-metrics] }]
+    matchExpressions: [{ key: app, operator: In, values: [ingest, writer, lake-metrics, audit] }]
   ingress:
     - from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } } }]
       ports: [{ port: 9100 }]

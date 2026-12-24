@@ -20,6 +20,8 @@ configMapGenerator:
       - ENVIRONMENT=dev
       - KAFKA_BOOTSTRAP=REPLACE_WITH_dev_msk_bootstrap
       - LAKE_BUCKET=REPLACE_WITH_dev_lake_bucket
+      - EKS_OIDC_ISSUER=REPLACE_WITH_dev_oidc_issuer
+      - EKS_OIDC_JWKS_URL=REPLACE_WITH_dev_oidc_issuer/keys
 patches:
   - target: { kind: ServiceAccount, name: firehose }
     patch: |
@@ -32,3 +34,19 @@ patches:
       - op: replace
         path: /spec/replicas
         value: 1
+  - target: { kind: ServiceAccount, name: trino }
+    patch: |
+      - op: replace
+        path: /metadata/annotations/eks.amazonaws.com~1role-arn
+        value: REPLACE_WITH_dev_trino_role_arn
+  # Secrets Manager names are per environment (terraform output *_secret).
+  - target: { kind: ExternalSecret, name: trino-auth }
+    patch: |
+      - op: replace
+        path: /spec/dataFrom/0/extract/key
+        value: firehose-dev/trino-auth
+  - target: { kind: ExternalSecret, name: pseudonym-key }
+    patch: |
+      - op: replace
+        path: /spec/data/0/remoteRef/key
+        value: firehose-dev/pseudonym-key

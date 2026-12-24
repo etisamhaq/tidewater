@@ -6,7 +6,8 @@
 #          prod's: prod accepts only JWTs): models build into
 #          dev_<DBT_DEV_NAME>_silver / _gold (macros/generate_schema_name.sql)
 #          while reading the shared bronze source
-#   prod   the deployed Trino, over TLS with a JWT (Phase 3 issues it via OIDC)
+#   prod   the deployed Trino, over TLS (CA in TRINO_CA_FILE) with a JWT: the
+#          pod's projected service account token (Dagster sets TRINO_JWT from it)
 firehose:
   target: "{{ env_var('DBT_TARGET', 'local') }}"
   outputs:
@@ -36,3 +37,4 @@ firehose:
       schema: silver
       threads: 4
       http_scheme: https
+      cert: "{{ env_var('TRINO_CA_FILE') }}"

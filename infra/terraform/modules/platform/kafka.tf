@@ -2,9 +2,9 @@ resource "aws_security_group" "msk" {
   name_prefix = "${var.name}-msk-"
   vpc_id      = module.vpc.vpc_id
   ingress {
-    description     = "Kafka from EKS nodes"
-    from_port       = 9092
-    to_port         = 9098
+    description     = "Kafka over TLS from EKS nodes"
+    from_port       = 9094
+    to_port         = 9094
     protocol        = "tcp"
     security_groups = [module.eks.node_security_group_id]
   }
@@ -45,10 +45,9 @@ resource "aws_msk_cluster" "this" {
   encryption_info {
     encryption_at_rest_kms_key_arn = aws_kms_key.lake.arn
     encryption_in_transit {
-      # Plaintext is allowed inside the VPC because the app's Kafka client is
-      # configured without TLS today. Moving to TLS/IAM auth is a client
-      # config change (security.protocol) plus "TLS" here.
-      client_broker = "TLS_PLAINTEXT"
+      # Clients must use TLS (KAFKA_SECURITY_PROTOCOL=SSL in k8s/aws, and the
+      # Trino audit listener's kafka-client.properties).
+      client_broker = "TLS"
       in_cluster    = true
     }
   }
