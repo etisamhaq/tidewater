@@ -223,6 +223,7 @@ make status
 make up-batch       # optional: Spark cluster + Airflow for the daily batch (~3 GB more)
 make up-stream      # optional: Flink + the trending-posts job (~2.5 GB more)
 make trending       # latest committed trending window
+make gameday SCENARIO=writer-down   # break a service, check its alert fires
 ```
 
 | UI | URL |
@@ -231,6 +232,7 @@ make trending       # latest committed trending window
 | Grafana (dashboard, anonymous) | http://localhost:3001 |
 | Prometheus (alerts) | http://localhost:9090/alerts |
 | Alertmanager (routing, silences) | http://localhost:9093 |
+| Logs (Loki, via Grafana Explore) | http://localhost:3001/explore |
 | Airflow (daily batch, admin/admin) | http://localhost:8088 |
 | Spark master | http://localhost:8090 |
 | Flink | http://localhost:8091 |
