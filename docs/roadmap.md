@@ -450,6 +450,13 @@ before that are not replayed).
 silver.events hold exactly the same event ids for the day (16 hash buckets per
 day to stay inside Trino's memory; 2.9M ids in 52 s locally), as the asset
 check `silver_matches_bronze`; the rollup is not computed from an incomplete day.
+*Superset:* 6.1 under the Compose profile `bi` (`make up-bi`), the four
+dashboards from phase 2 generated as code from the dbt contracts and imported
+at startup, Trino user impersonation, a per-user Redis cache with a 10-minute
+TTL, and the CI test from phase 3 (the same query returns pseudonyms to
+`analyst`, raw values to `admin`, and the cache never crosses users). The
+Kubernetes deployment (Helm chart, metadata on RDS, OIDC sign-in) is part of
+the AWS deployment in phase 2.
 
 ### Phase 5: Observability and reliability (2 weeks)
 

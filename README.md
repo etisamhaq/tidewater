@@ -59,6 +59,7 @@ flowchart LR
 | Quality | Pydantic envelope contract + DLQ, 32 dbt tests, Dagster asset checks |
 | Governance | Trino file-based access control, column masks, erasure with audit table |
 | Observability | Prometheus metrics from every service and from the lake itself, Grafana, alert rules with runbooks |
+| BI | Superset 6.1: dashboards as code, every query run in Trino as the logged-in user |
 | Delivery | Docker (multi-target), GitHub Actions, Kustomize (kind + AWS overlays), Terraform (VPC, EKS, MSK, S3, Glue, IRSA) |
 
 Design and trade-offs: [docs/design.md](docs/design.md) and nine
@@ -223,6 +224,7 @@ make setup          # Python deps
 make up             # build images, start everything; live ingest starts immediately
 make status
 make daily-batch DAY=2026-12-24   # exact Spark rollup for a day, reconciled with Trino
+make up-bi          # optional: Superset, four dashboards from Git (~1.5 GB more)
 make up-stream      # optional: Flink + the trending-posts job (~2.5 GB more)
 make trending       # latest committed trending window
 make gameday SCENARIO=writer-down   # break a service, check its alert fires
@@ -235,6 +237,7 @@ make gameday SCENARIO=writer-down   # break a service, check its alert fires
 | Prometheus (alerts) | http://localhost:9090/alerts |
 | Alertmanager (routing, silences) | http://localhost:9093 |
 | Logs (Loki, via Grafana Explore) | http://localhost:3001/explore |
+| Superset (dashboards; admin/admin, or analyst/analyst to see masked data) | http://localhost:8088 |
 | Flink | http://localhost:8091 |
 | Trino | `docker compose exec trino trino --user pipeline` |
 
