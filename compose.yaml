@@ -243,6 +243,29 @@ services:
     mem_limit: 64m
     networks: [lake]
 
+  # Logs: Alloy tails every container of this project into Loki (23 h).
+  loki:
+    image: grafana/loki:3.5.3
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./infra/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    ports: ["3100:3100"]
+    mem_limit: 256m
+    networks: [lake]
+
+  alloy:
+    image: grafana/alloy:v1.10.0
+    restart: unless-stopped
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+    mem_limit: 128m
+    networks: [lake]
+
   alertmanager:
     image: prom/alertmanager:v0.28.1
     restart: unless-stopped
@@ -365,6 +388,7 @@ volumes:
   kafka-data:
   dagster-home:
   prometheus-data:
+  loki-data:
   airflow-db:
   flink-checkpoints:
 
