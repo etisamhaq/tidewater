@@ -49,6 +49,7 @@ def cmd_init(args) -> None:
     """Create the bucket, Kafka topics and bronze table. Safe to re-run."""
     from confluent_kafka.admin import AdminClient, NewTopic
 
+    from firehose.audit import AUDIT_TOPIC
     from firehose.lake import catalog, ensure_bronze, ensure_bucket, ensure_governance
 
     s = get_settings()
@@ -71,6 +72,12 @@ def cmd_init(args) -> None:
         # the same 23 h limit. Replay from the DLQ must happen within a day.
         NewTopic(
             s.dlq_topic, num_partitions=1, replication_factor=args.rf, config=RAW_TOPIC_CONFIG
+        ),
+        # Trino's completed-query events (access audit). They carry query text,
+        # which can contain identifiers, so 23 h like the rest; the durable
+        # record is governance.query_log, which keeps no query text.
+        NewTopic(
+            AUDIT_TOPIC, num_partitions=1, replication_factor=args.rf, config=RAW_TOPIC_CONFIG
         ),
     ]
     new = [t for t in wanted if t.topic not in existing]
@@ -191,6 +198,14 @@ def cmd_lake_metrics(args) -> None:
     loop(s, interval=args.interval)
 
 
+def cmd_audit(args) -> None:
+    from firehose import audit, metrics
+
+    s = get_settings()
+    metrics.serve(s.metrics_port)
+    audit.run(s, batch_seconds=args.batch_seconds)
+
+
 def cmd_record(args) -> None:
     """Save live Jetstream messages to a local JSONL file (for load tests).
 
@@ -282,6 +297,10 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("lake-metrics", help="export lake health metrics from Trino")
     p.add_argument("--interval", type=float, default=30)
     p.set_defaults(fn=cmd_lake_metrics)
+
+    p = sub.add_parser("audit", help="Trino query events -> governance.query_log")
+    p.add_argument("--batch-seconds", type=float, default=10)
+    p.set_defaults(fn=cmd_audit)
 
     p = sub.add_parser("record", help="record live events to JSONL")
     p.add_argument("--seconds", type=float, default=300)

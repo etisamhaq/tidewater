@@ -1,0 +1,31 @@
+# Access audit: Trino query events -> governance.query_log (one replica; offsets
+# are stored in the table, so a second replica would duplicate nothing but waste work).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: audit
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: audit } }
+  template:
+    metadata:
+      labels: { app: audit }
+      annotations: { prometheus.io/scrape: "true", prometheus.io/port: "9100" }
+    spec:
+      securityContext: { runAsNonRoot: true, runAsUser: 10001, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: audit
+          image: firehose-app
+          args: ["audit"]
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+          ports: [{ name: metrics, containerPort: 9100 }]
+          readinessProbe: { tcpSocket: { port: metrics }, periodSeconds: 10 }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }

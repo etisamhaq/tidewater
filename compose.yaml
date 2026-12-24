@@ -156,6 +156,7 @@ services:
       S3_SECRET_KEY: lakeadmin-secret
       AWS_REQUEST_CHECKSUM_CALCULATION: WHEN_REQUIRED
       AWS_RESPONSE_CHECKSUM_VALIDATION: WHEN_REQUIRED
+      KAFKA_BOOTSTRAP: kafka:9092  # access-audit events (event-listener.properties)
     volumes:
       - ./infra/trino/catalog:/etc/trino/catalog:ro
       - ./infra/trino/etc/config.properties:/etc/trino/config.properties:ro
@@ -166,6 +167,9 @@ services:
       # Admission control: pipeline queries never queue behind dashboards.
       - ./infra/trino/etc/resource-groups.properties:/etc/trino/resource-groups.properties:ro
       - ./infra/trino/etc/resource-groups.json:/etc/trino/resource-groups.json:ro
+      # Access audit: every completed query is published to Kafka (who, which
+      # tables and columns); `firehose audit` lands it in governance.query_log.
+      - ./infra/trino/etc/event-listener.properties:/etc/trino/event-listener.properties:ro
     ports: ["127.0.0.1:8080:8080"]
     depends_on: [catalog]
     healthcheck:
@@ -195,6 +199,13 @@ services:
     command: ["write"]
     depends_on: { init: { condition: service_completed_successfully } }
     mem_limit: 768m
+
+  audit:
+    <<: *app
+    command: ["audit"]
+    depends_on:
+      init: { condition: service_completed_successfully }
+    mem_limit: 256m
 
   lake-metrics:
     <<: *app

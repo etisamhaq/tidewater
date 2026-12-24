@@ -22,7 +22,7 @@ import trino
 from firehose import erasure
 from firehose.config import get_settings
 from tests import synthetic as syn
-from tests.stack import dbt, produce, write_until
+from tests.stack import dbt, produce, run_until, write_until
 
 pytestmark = pytest.mark.integration
 
@@ -136,3 +136,23 @@ def test_deactivated_account_is_hidden_from_analysts_only(world):
     assert _rows(world["analyst"], follows)[0]["n"] == 1
     status = f"SELECT status FROM lake.silver.accounts WHERE did = '{hidden}'"
     assert _rows(world["pipeline"], status) == [{"status": "deactivated"}]
+
+
+def test_analyst_reads_are_audited(world):
+    """Who read what: the analyst's query reaches governance.query_log with the
+    tables it read, and without its text (which held a filter value)."""
+    run = world["run"]
+    sql = f"SELECT count(*) AS n FROM lake.silver.posts WHERE rkey = 'p{run}'"
+    _rows(world["analyst"], sql)
+    digest = hashlib.sha256(sql.encode()).hexdigest()
+    audit = f"""SELECT "user", tables, columns FROM lake.governance.query_log
+                WHERE query_sha256 = '{digest}'"""
+
+    def landed():
+        return bool(_rows(world["pipeline"], audit))
+
+    run_until(["audit", "--batch-seconds", "2"], landed, timeout=180)
+    row = _rows(world["pipeline"], audit)[0]
+    assert row["user"] == "analyst"
+    assert "lake.silver.posts" in row["tables"]
+    assert "lake.silver.posts.rkey" in row["columns"]

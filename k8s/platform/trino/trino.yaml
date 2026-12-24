@@ -26,6 +26,8 @@ spec:
           env:
             - { name: AWS_REQUEST_CHECKSUM_CALCULATION, value: WHEN_REQUIRED }
             - { name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: WHEN_REQUIRED }
+            - name: KAFKA_BOOTSTRAP  # access-audit events
+              valueFrom: { configMapKeyRef: { name: firehose-config, key: KAFKA_BOOTSTRAP } }
           envFrom:
             - secretRef: { name: lake-credentials }
           ports: [{ name: http, containerPort: 8080 }]
@@ -45,6 +47,7 @@ spec:
             - { name: etc, mountPath: /etc/trino/rules.json, subPath: rules.json }
             - { name: etc, mountPath: /etc/trino/resource-groups.properties, subPath: resource-groups.properties }
             - { name: etc, mountPath: /etc/trino/resource-groups.json, subPath: resource-groups.json }
+            - { name: etc, mountPath: /etc/trino/event-listener.properties, subPath: event-listener.properties }
             - { name: catalog, mountPath: /etc/trino/catalog }
             - { name: data, mountPath: /data/trino }
       volumes:

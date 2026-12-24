@@ -11,6 +11,7 @@ resources:
   - ingest.yaml
   - writer.yaml
   - lake-metrics.yaml
+  - audit.yaml
   - dagster.yaml
   - init-job.yaml
   - networkpolicy.yaml

@@ -23,6 +23,10 @@ FRESHNESS = {
     "silver.events": "SELECT max(_ingested_at) FROM lake.silver.events "
     "WHERE event_ts > current_timestamp - INTERVAL '1' DAY",
     "gold.activity_hourly": "SELECT max(_watermark) FROM lake.gold.activity_hourly",
+    # This exporter's own queries are audited, so a healthy audit is never
+    # more than a batch behind.
+    "governance.query_log": "SELECT max(created_at) FROM lake.governance.query_log "
+    "WHERE created_at > current_timestamp - INTERVAL '1' DAY",
 }
 FILE_TABLES = ["lake.bronze.events", "lake.silver.events", "lake.silver.posts"]
 PENDING = """
