@@ -35,7 +35,7 @@ flowchart LR
   subgraph Dagster every 5 min
     B --> S[dbt silver<br/>dedup, current state]
     S --> E[erasure<br/>DELETE in every layer]
-    E --> G[dbt gold<br/>aggregates]
+    E --> G[dbt gold<br/>aggregates, star schema]
   end
   M[maintenance hourly<br/>OPTIMIZE, expire, orphans] -.-> B & S & G
   subgraph Dagster daily partitions
@@ -128,6 +128,8 @@ with where to find each one. A study list as much as a description.
 |---|---|---|
 | Lakehouse | Cheap object storage plus database features (transactions, updates, schemas) | Iceberg on S3 / SeaweedFS |
 | Medallion architecture | Bronze (raw) → silver (clean, current) → gold (aggregated) layers | `bronze`, `silver`, `gold` schemas |
+| Dimensional modelling | Facts at a declared grain, conformed dimensions, slowly changing dimensions | `fct_posts`, `fct_engagement`, `dim_date`, `dim_account` (SCD type 2, dbt snapshot) |
+| Data contracts | A model's columns and types are enforced at build time | dbt contracts on every gold model |
 | Open table format | Table metadata on top of files so many engines can read and write safely | Apache Iceberg v2 |
 | Snapshots and time travel | Every commit is a version you can read later | `FOR VERSION AS OF`, pinned Spark input |
 | ACID transactions | Writes are all-or-nothing and isolated from readers | Iceberg commits |

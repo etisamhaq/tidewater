@@ -441,6 +441,11 @@ gone. The exact rollup is the partitioned Dagster asset `gold/daily_rollup`
 (00:30 UTC, partition backfills), with Trino reconciliation as its asset check;
 Spark runs in local mode through Dagster Pipes, as a pod from its own image on
 Kubernetes. An integration test runs the job and reconciles it in CI.
+*Star schema:* `fct_posts`, `fct_engagement`, `dim_account` (SCD type 2, a dbt
+snapshot of account status) and `dim_date` in gold, erasure-covered, masked and
+filtered for analysts like silver, with enforced contracts on every gold model.
+`dim_account` history starts when the snapshot is first built (account events
+before that are not replayed).
 
 ### Phase 5: Observability and reliability (2 weeks)
 
