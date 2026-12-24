@@ -3,20 +3,23 @@ module "eks" {
   version = "~> 20.31"
 
   cluster_name    = var.name
-  cluster_version = "1.31"
+  cluster_version = var.eks_version
   vpc_id          = module.vpc.vpc_id
   subnet_ids      = module.vpc.private_subnets
 
-  cluster_endpoint_public_access           = true
+  cluster_endpoint_public_access           = var.eks_public_endpoint
+  cluster_endpoint_public_access_cidrs     = var.eks_public_endpoint_cidrs
   enable_cluster_creator_admin_permissions = true
   enable_irsa                              = true
 
   eks_managed_node_groups = {
     default = {
+      # Amazon Linux 2 AMIs are not published for Kubernetes 1.33 and later.
+      ami_type       = "AL2023_x86_64_STANDARD"
       instance_types = [var.eks_node_instance_type]
-      min_size       = 2
-      max_size       = 3
-      desired_size   = 2
+      min_size       = var.eks_node_count.min
+      max_size       = var.eks_node_count.max
+      desired_size   = var.eks_node_count.desired
     }
   }
 }
