@@ -23,8 +23,8 @@ last 2 hours are swept again, because an ingest rewind can re-deliver a create.
 **Physical erasure, < 24 h.** Hourly maintenance runs `OPTIMIZE` (rewrites
 files with their deletes applied), `expire_snapshots` and `remove_orphan_files`.
 Trino's minimum retention for both is 1 h in production (the default of 7 days
-would keep erased data reachable by time travel for a week). Kafka's raw topic
-keeps 23 h with hourly segments. The S3 bucket is not versioned (Terraform),
+would keep erased data reachable by time travel for a week). Kafka's raw,
+dead-letter and trending topics keep 23 h with hourly segments. The S3 bucket is not versioned (Terraform),
 because noncurrent versions would keep erased files.
 
 ## Evidence

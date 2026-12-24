@@ -31,6 +31,10 @@ The `error` header names the failing field. If upstream changed the envelope on
 purpose, update `contracts.py` (bump `CONTRACT_VERSION`), ship, then replay the
 DLQ into `jetstream.raw`.
 
+The DLQ holds raw events (personal data), so it has the raw topic's 23 h
+retention: a replay has to happen within a day, after which the rejected events
+are gone (Jetstream can resend the last ~36 h if needed).
+
 ## Offset regression
 The writer refuses to start: `table committed up to N but the topic ends at M`.
 Kafka no longer holds offsets the table already consumed: the topic was deleted

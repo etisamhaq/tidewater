@@ -67,27 +67,31 @@ def cmd_init(args) -> None:
         NewTopic(
             TRENDING_TOPIC, num_partitions=1, replication_factor=args.rf, config=RAW_TOPIC_CONFIG
         ),
+        # Rejected events are raw events too, with the same personal data and
+        # the same 23 h limit. Replay from the DLQ must happen within a day.
         NewTopic(
-            s.dlq_topic,
-            num_partitions=1,
-            replication_factor=args.rf,
-            config={"retention.ms": str(14 * 24 * 3600 * 1000)},
+            s.dlq_topic, num_partitions=1, replication_factor=args.rf, config=RAW_TOPIC_CONFIG
         ),
     ]
     new = [t for t in wanted if t.topic not in existing]
-    if s.raw_topic in existing:  # enforce retention on an existing topic too
-        from confluent_kafka.admin import AlterConfigOpType, ConfigEntry, ConfigResource
+    # Enforce retention on topics that already exist too (older deployments
+    # created the DLQ with 14 days).
+    from confluent_kafka.admin import AlterConfigOpType, ConfigEntry, ConfigResource
 
-        res = ConfigResource(
+    alter = [
+        ConfigResource(
             ConfigResource.Type.TOPIC,
-            s.raw_topic,
+            t.topic,
             incremental_configs=[
                 ConfigEntry(k, v, incremental_operation=AlterConfigOpType.SET)
                 for k, v in RAW_TOPIC_CONFIG.items()
             ],
         )
-        for fut in admin.incremental_alter_configs([res]).values():
-            fut.result()
+        for t in wanted
+        if t.topic in existing
+    ]
+    for fut in (admin.incremental_alter_configs(alter) if alter else {}).values():
+        fut.result()
     for topic, fut in admin.create_topics(new).items() if new else []:
         fut.result()
         logging.info("created topic %s", topic)
