@@ -53,3 +53,37 @@ tests:
             exp_annotations:
               summary: The writer stopped on an offset gap or regression
               runbook: docs/runbooks/writer.md#offset-gap
+
+  - name: a collection's volume halving against yesterday and last week warns
+    # Scraped every minute here (every 30 s in reality): offset lookups need a
+    # sample within Prometheus' 5-minute lookback.
+    interval: 1m
+    input_series:
+      - series: firehose_lake_collection_events_last_hour{collection="app.bsky.feed.like"}
+        values: 40000x10200 9000x300
+      - series: firehose_lake_collection_events_last_hour{collection="app.bsky.feed.post"}
+        values: 8000x10500
+    alert_rule_test:
+      - eval_time: 173h
+        alertname: CollectionVolumeDrop
+        exp_alerts:
+          - exp_labels: { severity: warn, collection: app.bsky.feed.like }
+            exp_annotations:
+              summary: "app.bsky.feed.like: 9000 events last hour, under half the usual for this hour"
+              runbook: docs/runbooks/data-quality.md#volume-drop
+
+  - name: a field the models extract turning null warns
+    interval: 5m
+    input_series:
+      - series: firehose_lake_null_ratio{table="silver.likes", column="subject_uri"}
+        values: 0x6 0.4x10
+      - series: firehose_lake_null_ratio{table="silver.posts", column="created_at"}
+        values: 0.001x16
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: ExtractedFieldNulls
+        exp_alerts:
+          - exp_labels: { severity: warn, table: silver.likes, column: subject_uri }
+            exp_annotations:
+              summary: "silver.likes.subject_uri is null in 40% of new rows"
+              runbook: docs/runbooks/data-quality.md#nulls

@@ -1,0 +1,71 @@
+# promtool test rules infra/prometheus/slo_rules_test.yml
+rule_files:
+- slo_rules.yml
+evaluation_interval: 1m
+tests:
+- name: silver stale for an hour pages on the fast and slow burn windows and opens a ticket
+  interval: 1m
+  input_series:
+  - series: firehose_lake_freshness_seconds{table="silver.events"}
+    values: 2000x80
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SLOBurnRate
+    exp_alerts:
+    - exp_labels:
+        severity: page
+        slo: silver_freshness
+        window: 1h
+        table: silver.events
+      exp_annotations:
+        summary: 'silver_freshness: error budget burning 14.4x over 1h (2% of the 30-day budget). Objective: 99.5% of minutes
+          with silver.events less than 15 min old.'
+        runbook: docs/runbooks/transform.md#stale
+    - exp_labels:
+        severity: page
+        slo: silver_freshness
+        window: 6h
+        table: silver.events
+      exp_annotations:
+        summary: 'silver_freshness: error budget burning 6x over 6h (5% of the 30-day budget). Objective: 99.5% of minutes
+          with silver.events less than 15 min old.'
+        runbook: docs/runbooks/transform.md#stale
+  - eval_time: 70m
+    alertname: SLOBudgetBurning
+    exp_alerts:
+    - exp_labels:
+        severity: warn
+        slo: silver_freshness
+        window: 3d
+        table: silver.events
+      exp_annotations:
+        summary: 'silver_freshness: error budget burning 1x over 3d (10% of the 30-day budget). Objective: 99.5% of minutes
+          with silver.events less than 15 min old.'
+        runbook: docs/runbooks/transform.md#stale
+- name: a healthy silver burns no budget
+  interval: 1m
+  input_series:
+  - series: firehose_lake_freshness_seconds{table="silver.events"}
+    values: 120x80
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SLOBurnRate
+    exp_alerts: []
+  - eval_time: 70m
+    alertname: SLOBudgetBurning
+    exp_alerts: []
+  promql_expr_test:
+  - expr: slo:error_budget_remaining:ratio{slo="silver_freshness"}
+    eval_time: 70m
+    exp_samples:
+    - labels: slo:error_budget_remaining:ratio{objective="0.995", slo="silver_freshness", table="silver.events"}
+      value: 1
+- name: a ten-minute blip that has recovered does not page
+  interval: 1m
+  input_series:
+  - series: firehose_lake_freshness_seconds{table="silver.events"}
+    values: 2000x10 120x70
+  alert_rule_test:
+  - eval_time: 70m
+    alertname: SLOBurnRate
+    exp_alerts: []

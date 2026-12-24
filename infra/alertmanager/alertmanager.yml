@@ -25,3 +25,7 @@ inhibit_rules:
   # A dead writer also stalls it; page once.
   - source_matchers: [alertname="ServiceDown", job="writer"]
     target_matchers: [alertname="WriterStalled"]
+  # A fast burn already paged for this SLO; the slower windows say the same.
+  - source_matchers: [alertname="SLOBurnRate", window="1h"]
+    target_matchers: [alertname=~"SLOBurnRate|SLOBudgetBurning", window=~"6h|3d"]
+    equal: [slo]

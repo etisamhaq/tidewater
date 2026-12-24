@@ -43,6 +43,19 @@ ERASURE_PENDING = Gauge("firehose_erasure_pending", "Delete events not yet appli
 ERASURE_OLDEST_PENDING = Gauge(
     "firehose_erasure_oldest_pending_seconds", "Age of the oldest unapplied delete event"
 )
+LAKE_COLLECTION_EVENTS = Gauge(
+    "firehose_lake_collection_events_last_hour",
+    "Bronze commit events in the last complete hour, per app.bsky collection",
+    ["collection"],
+)
+LAKE_NULL_RATIO = Gauge(
+    "firehose_lake_null_ratio",
+    "Share of rows processed into silver in the last hour with this extracted field null",
+    ["table", "column"],
+)
+LAKE_COLLECTIONS_SEEN = Gauge(
+    "firehose_lake_collections_seen", "Distinct record collections ever observed"
+)
 LAKE_SCRAPE_ERRORS = Counter("firehose_lake_scrape_errors_total", "Failed lake metric queries")
 
 
