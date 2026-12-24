@@ -62,7 +62,7 @@ Jetstream ──ws──▶ ingest ──▶ Kafka jetstream.raw (6 partitions, 
 |---|---|---|
 | Jetstream → Kafka | At least once | Exact cursor resume while running; after a crash, resume from the newest event time in Kafka minus 60 s. Idempotent producer, `acks=all`. |
 | Kafka → bronze | Exactly once | Offsets stored *in the Iceberg table*, committed atomically with the data; fencing against concurrent writers ([ADR 0002](adr/0002-exactly-once-bronze.md)). |
-| Bronze → silver | Effectively once | Keyed `MERGE` on `event_id` / record URI over a 15 min lookback window ([ADR 0004](adr/0004-incremental-models.md)). Bronze duplicates from ingest rewinds collapse here. |
+| Bronze → silver | Effectively once | Keyed `MERGE` on `event_id` / record URI over a 5 min lookback window, at most 150k new rows per run ([ADR 0004](adr/0004-incremental-models.md)). Bronze duplicates from ingest rewinds collapse here. |
 | Rejected events | At least once to the DLQ | Produced and flushed before the bronze commit. |
 
 ## Failure modes

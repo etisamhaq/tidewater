@@ -12,7 +12,7 @@ with src as (
     where kind = 'commit'
       and collection = 'app.bsky.graph.follow'
       and operation in ('create', 'update')
-      and {{ bronze_window() }}
+      and {{ bronze_window(match="kind = 'commit' and collection = 'app.bsky.graph.follow' and operation in ('create', 'update')") }}
 )
 select
     {{ at_uri('did', "'app.bsky.graph.follow'", 'rkey') }} as uri,
@@ -21,6 +21,7 @@ select
     json_extract_scalar(record_json, '$.subject') as subject_did,
     {{ safe_ts("json_extract_scalar(record_json, '$.createdAt')") }} as created_at,
     event_ts,
-    ingested_at as _ingested_at
+    ingested_at as _ingested_at,
+    cast(current_timestamp as timestamp(6) with time zone) as _processed_at  -- when this run read bronze (macros/incremental.sql)
 from src
 where rn = 1
