@@ -32,6 +32,10 @@ jobs:
         run: mkdir -p $DAGSTER_HOME && uv run dagster definitions validate -m firehose_orchestration.definitions
       - name: Grafana dashboard is generated from source
         run: python infra/grafana/build_dashboard.py && git diff --exit-code infra/grafana/dashboards
+      - name: Alert rules pass their tests; Alertmanager config is valid
+        run: |
+          docker run --rm -v "$PWD/infra/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.4.1 test rules /p/alerts_test.yml
+          docker run --rm -v "$PWD/infra/alertmanager:/a:ro" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml
       - name: Trino access rules are generated from source
         run: python infra/trino/build_rules.py && git diff --exit-code infra/trino/etc/rules.json k8s/platform/trino/rules.json
 

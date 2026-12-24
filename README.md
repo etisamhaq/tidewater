@@ -230,6 +230,7 @@ make trending       # latest committed trending window
 | Dagster (assets, runs, checks) | http://localhost:3000 |
 | Grafana (dashboard, anonymous) | http://localhost:3001 |
 | Prometheus (alerts) | http://localhost:9090/alerts |
+| Alertmanager (routing, silences) | http://localhost:9093 |
 | Airflow (daily batch, admin/admin) | http://localhost:8088 |
 | Spark master | http://localhost:8090 |
 | Flink | http://localhost:8091 |

@@ -1,0 +1,55 @@
+# promtool test rules infra/prometheus/alerts_test.yml
+rule_files: [alerts.yml]
+evaluation_interval: 1m
+tests:
+  - name: a dead writer pages even though its own metrics vanish
+    interval: 1m
+    input_series:
+      - series: up{job="writer"}
+        values: 1 1 0 0 0 0 0
+      - series: up{job="ingest"}
+        values: 1x6
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ServiceDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: { severity: page, job: writer }
+            exp_annotations:
+              summary: writer has not answered a scrape for 2+ minutes
+              runbook: docs/runbooks/service-down.md
+
+  - name: a writer that was never scraped is missing
+    interval: 1m
+    input_series:
+      - series: up{job="ingest"}
+        values: 1x10
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ServiceMissing
+        exp_alerts:
+          - exp_labels: { severity: page, job: writer }
+            exp_annotations:
+              summary: Prometheus has no scrape target for writer
+              runbook: docs/runbooks/service-down.md
+
+  - name: an offset gap pages
+    interval: 1m
+    input_series:
+      - series: firehose_writer_offset_gaps_total{job="writer"}
+        values: 0 0 1 1
+      - series: firehose_writer_offset_regressions_total{job="writer"}
+        values: 0 0 0 0
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: WriterOffsetIntegrity
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: WriterOffsetIntegrity
+        exp_alerts:
+          - exp_labels: { severity: page, job: writer }
+            exp_annotations:
+              summary: The writer stopped on an offset gap or regression
+              runbook: docs/runbooks/writer.md#offset-gap

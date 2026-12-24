@@ -3,6 +3,39 @@
 groups:
   - name: firehose
     rules:
+      # A dead process exports nothing, so alerts computed from its own metrics
+      # go silent exactly when they matter. These fire from Prometheus' view.
+      - alert: ServiceDown
+        expr: up{job=~"ingest|writer"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $labels.job }} has not answered a scrape for 2+ minutes"
+          runbook: docs/runbooks/service-down.md
+
+      - alert: ServiceMissing
+        expr: absent(up{job="ingest"}) or absent(up{job="writer"})
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "Prometheus has no scrape target for {{ $labels.job }}"
+          runbook: docs/runbooks/service-down.md
+
+      - alert: LakeMetricsDown
+        expr: up{job="lake"} == 0
+        for: 5m
+        labels: { severity: warn }
+        annotations:
+          summary: lake-metrics is down; freshness and erasure alerts are blind
+          runbook: docs/runbooks/service-down.md
+
+      - alert: WriterOffsetIntegrity
+        expr: max_over_time(firehose_writer_offset_gaps_total[15m]) > 0 or max_over_time(firehose_writer_offset_regressions_total[15m]) > 0
+        labels: { severity: page }
+        annotations:
+          summary: The writer stopped on an offset gap or regression
+          runbook: docs/runbooks/writer.md#offset-gap
+
       - alert: IngestDisconnected
         expr: max_over_time(firehose_ingest_connected[2m]) == 0
         for: 1m
