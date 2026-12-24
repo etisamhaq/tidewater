@@ -1,0 +1,47 @@
+# Account status history (slowly changing dimension, type 2): one row per DID
+# per status, valid_from/valid_to bounding when it held. Built from
+# silver.accounts on every run; the history starts when this snapshot was
+# first built. Erasure deletes every row of an erased account (firehose.erasure
+# LAYERS); the next run records only its final status (deleted or taken down),
+# which is an identifier and a status, no content.
+snapshots:
+- name: dim_account
+  relation: ref('accounts')
+  description: Account status history (SCD type 2). Masked and filtered for analysts like silver.
+  config:
+    schema: gold
+    unique_key: did
+    strategy: timestamp
+    updated_at: status_changed_at
+    hard_deletes: ignore
+    snapshot_meta_column_names:
+      dbt_valid_from: valid_from
+      dbt_valid_to: valid_to
+      dbt_scd_id: account_version_id
+      dbt_updated_at: updated_at
+  columns:
+  - name: did
+    description: Masked (keyed pseudonym) for analysts.
+    data_tests: [not_null]
+    meta: {pii: identifier}
+  - name: active
+    meta: {pii: none}
+  - name: status
+    meta: {pii: none}
+  - name: status_changed_at
+    meta: {pii: none}
+  - name: _ingested_at
+    meta: {pii: none}
+  - name: _processed_at
+    meta: {pii: none}
+  - name: valid_from
+    meta: {pii: none}
+  - name: valid_to
+    description: Null for the current row.
+    meta: {pii: none}
+  - name: account_version_id
+    description: Hash of the DID and valid_from, so linkable to an account.
+    data_tests: [unique]
+    meta: {pii: identifier}
+  - name: updated_at
+    meta: {pii: none}

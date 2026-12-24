@@ -10,22 +10,18 @@ x-app: &app
   env_file: .env.example
   networks: [lake]
 
-x-airflow: &airflow
-  build: { context: ., dockerfile: docker/airflow.Dockerfile }
-  image: firehose-airflow:dev
-  profiles: [batch]
+x-superset: &superset
+  build: { context: ., dockerfile: docker/superset.Dockerfile }
+  image: firehose-superset:dev
+  profiles: [bi]
   restart: unless-stopped
-  env_file: .env.example
   environment:
-    AIRFLOW__CORE__EXECUTOR: LocalExecutor
-    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@airflow-db/airflow
-    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
-    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
-    AIRFLOW__WEBSERVER__WORKERS: "2"
-    AIRFLOW__WEBSERVER__SECRET_KEY: local-dev-only
-    AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type": "spark", "host": "spark://spark-master", "port": 7077}'
-  depends_on:
-    airflow-db: { condition: service_healthy }
+    SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-local-only-not-a-secret}
+    SUPERSET_DATABASE_URI: postgresql+psycopg2://superset:superset@superset-db:5432/superset
+    SUPERSET_REDIS_URL: redis://superset-redis:6379/0
+    SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin}
+    SUPERSET_ANALYST_PASSWORD: ${SUPERSET_ANALYST_PASSWORD:-analyst}
+  mem_limit: 1536m
   networks: [lake]
 
 x-flink: &flink
@@ -43,6 +39,12 @@ x-flink: &flink
       taskmanager.memory.process.size: 1400m
       state.checkpoints.dir: file:///flink-checkpoints
       execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+      # The S3 checksum opt-out (docs/runbooks/storage.md). Not env.java.opts.all:
+      # the image keeps the JVM's --add-opens flags there, and the Iceberg sink
+      # fails its checkpoints without them.
+      env.java.opts.jobmanager: -Daws.requestChecksumCalculation=WHEN_REQUIRED -Daws.responseChecksumValidation=WHEN_REQUIRED
+      env.java.opts.taskmanager: -Daws.requestChecksumCalculation=WHEN_REQUIRED -Daws.responseChecksumValidation=WHEN_REQUIRED
+  env_file: .env.example  # the lake's catalog and S3 settings, for the Iceberg sink
   volumes: [flink-checkpoints:/flink-checkpoints]
   networks: [lake]
 
@@ -227,8 +229,12 @@ services:
 
   dagster-daemon:
     <<: *orchestration
+    build: { context: ., dockerfile: docker/app.Dockerfile, target: orchestration-local }
+    image: firehose-orchestration-local:dev
     entrypoint: ["dagster-daemon", "run", "-m", "firehose_orchestration.definitions"]
-    mem_limit: 1536m
+    # Runs dbt, and once a day the Spark rollup in local mode (1 GB driver heap)
+    # as a subprocess (gold/daily_rollup).
+    mem_limit: 3g
 
   # ---------- observability ----------
   prometheus:
@@ -311,62 +317,48 @@ services:
     mem_limit: 256m
     networks: [lake]
 
-  # ---------- daily batch: Spark + Airflow (profile "batch") ----------
-  spark-master:
-    image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
-    profiles: [batch]
-    restart: unless-stopped
-    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
-    ports: ["127.0.0.1:8090:8080"]  # Spark master UI
-    mem_limit: 512m
-    networks: [lake]
-
-  spark-worker:
-    image: apache/spark:3.5.4-scala2.12-java17-python3-ubuntu
-    profiles: [batch]
-    restart: unless-stopped
-    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077"]
-    environment:
-      SPARK_WORKER_CORES: "2"
-      SPARK_WORKER_MEMORY: 1g
-    depends_on: [spark-master]
-    mem_limit: 1536m
-    networks: [lake]
-
-  airflow-db:
+  # ---------- BI: Superset (profile "bi") ----------
+  # Dashboards as code (infra/superset); queries run in Trino as the logged-in
+  # user, so masks and row filters apply per person.
+  superset-db:
     image: postgres:16.6
-    profiles: [batch]
+    profiles: [bi]
     restart: unless-stopped
-    environment: { POSTGRES_DB: airflow, POSTGRES_USER: airflow, POSTGRES_PASSWORD: airflow }
-    volumes: [airflow-db:/var/lib/postgresql/data]
+    environment: { POSTGRES_DB: superset, POSTGRES_USER: superset, POSTGRES_PASSWORD: superset }
+    volumes: [superset-db:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      test: ["CMD-SHELL", "pg_isready -U superset -d superset"]
       interval: 5s
       retries: 30
     mem_limit: 256m
     networks: [lake]
 
-  airflow-init:
-    <<: *airflow
+  superset-redis:
+    image: redis:7.4.2-alpine
+    profiles: [bi]
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 192m
+    networks: [lake]
+
+  superset-init:
+    <<: *superset
+    command: ["/app/firehose/bootstrap.sh"]
     restart: "no"
-    command: ["bash", "-c", "airflow db migrate && airflow users create --username admin --password admin --firstname Local --lastname Admin --role Admin --email admin@example.com || true"]
-
-  airflow-webserver:
-    <<: *airflow
-    command: ["webserver"]
-    ports: ["127.0.0.1:8088:8080"]
     depends_on:
-      airflow-init: { condition: service_completed_successfully }
-    mem_limit: 1g
+      superset-db: { condition: service_healthy }
+      superset-redis: { condition: service_started }
 
-  airflow-scheduler:
-    <<: *airflow
-    hostname: airflow-scheduler  # the Spark driver's address (client mode)
-    command: ["scheduler"]
+  superset:
+    <<: *superset
+    ports: ["127.0.0.1:8088:8088"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8088/health"]
+      interval: 10s
+      retries: 30
     depends_on:
-      airflow-init: { condition: service_completed_successfully }
-      spark-master: { condition: service_started }
-    mem_limit: 2g  # scheduler + LocalExecutor tasks + the Spark driver
+      superset-init: { condition: service_completed_successfully }
+      trino: { condition: service_started }
 
   # ---------- real-time: Flink (profile "stream") ----------
   flink-jobmanager:
@@ -394,7 +386,12 @@ services:
         if /opt/flink/bin/flink list -r -m flink-jobmanager:8081 | grep -q trending-posts; then
           echo "trending-posts already running"
         else
-          grep -v '^[[:space:]]*--' /opt/flink/jobs/trending.sql > /tmp/trending.sql
+          # Comments stripped (the SQL client mis-parses them); the lake's
+          # endpoints and credentials filled in from the environment.
+          grep -v '^[[:space:]]*--' /opt/flink/jobs/trending.sql \
+            | sed -e "s|\$${ICEBERG_REST_URI}|$$ICEBERG_REST_URI|g" -e "s|\$${S3_ENDPOINT}|$$S3_ENDPOINT|g" \
+                  -e "s|\$${S3_ACCESS_KEY}|$$S3_ACCESS_KEY|g" -e "s|\$${S3_SECRET_KEY}|$$S3_SECRET_KEY|g" \
+            > /tmp/trending.sql
           /opt/flink/bin/sql-client.sh -f /tmp/trending.sql
         fi
     depends_on:
@@ -408,8 +405,8 @@ volumes:
   dagster-home:
   prometheus-data:
   loki-data:
-  airflow-db:
   flink-checkpoints:
+  superset-db:
 
 networks:
   lake:

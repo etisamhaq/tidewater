@@ -1,0 +1,24 @@
+slice_name: Record types seen
+description: null
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  query_mode: raw
+  all_columns:
+  - collection
+  - namespace
+  - first_seen
+  - events
+  order_by_cols:
+  - '["events", false]'
+  row_limit: 100
+  adhoc_filters: []
+  server_pagination: false
+  datasource: 020e831d-9e74-5cdc-ae25-2e2ac2e2b2eb__table
+query_context: null
+cache_timeout: null
+uuid: eae2d3bf-ed81-591d-83a5-52d6eacc9188
+version: 1.0.0
+dataset_uuid: 020e831d-9e74-5cdc-ae25-2e2ac2e2b2eb

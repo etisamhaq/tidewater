@@ -1,0 +1,30 @@
+slice_name: Exact daily totals, reconciled with Trino
+description: null
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  query_mode: raw
+  all_columns:
+  - day
+  - events
+  - distinct_actors
+  - source_snapshot_id
+  - computed_at
+  order_by_cols:
+  - '["day", false]'
+  row_limit: 90
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: collection
+    operator: ==
+    comparator: '*'
+  server_pagination: false
+  datasource: 89d275d4-1d4b-589f-a1a7-aaeb822754e2__table
+query_context: null
+cache_timeout: null
+uuid: 812fc3a7-cef6-59a5-a0a7-16290f7f3ee6
+version: 1.0.0
+dataset_uuid: 89d275d4-1d4b-589f-a1a7-aaeb822754e2

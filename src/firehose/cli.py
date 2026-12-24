@@ -50,7 +50,13 @@ def cmd_init(args) -> None:
     from confluent_kafka.admin import AdminClient, NewTopic
 
     from firehose.audit import AUDIT_TOPIC
-    from firehose.lake import catalog, ensure_bronze, ensure_bucket, ensure_governance
+    from firehose.lake import (
+        catalog,
+        ensure_bronze,
+        ensure_bucket,
+        ensure_governance,
+        ensure_trending,
+    )
 
     s = get_settings()
     ensure_bucket(s)
@@ -105,6 +111,7 @@ def cmd_init(args) -> None:
     cat = catalog(s)
     ensure_bronze(cat, s)
     ensure_governance(cat)
+    ensure_trending(cat)
     logging.info("init complete")
 
 

@@ -1,5 +1,8 @@
 # 0008: A daily batch on Spark, orchestrated by Airflow
 
+**Superseded by [ADR 0010](0010-one-orchestrator.md)**: Airflow is retired; the
+daily batch is a partitioned Dagster asset.
+
 **Status:** accepted
 
 ## Context

@@ -34,6 +34,7 @@ configMapGenerator:
       - ALERTMANAGER_URL=http://kube-prometheus-stack-alertmanager.monitoring:9093
       # MSK requires TLS between clients and brokers (infra/terraform kafka.tf).
       - KAFKA_SECURITY_PROTOCOL=SSL
+      - SPARK_SERVICE_ACCOUNT=firehose  # IRSA role for S3 and Glue
       # Trino over TLS with each workload's own token (trino-clients.yaml).
       - TRINO_HOST=trino
       - TRINO_PORT=8443

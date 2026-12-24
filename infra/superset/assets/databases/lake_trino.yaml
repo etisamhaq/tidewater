@@ -1,0 +1,19 @@
+database_name: Lake (Trino)
+sqlalchemy_uri: trino://superset@trino:8080/lake
+cache_timeout: null
+expose_in_sqllab: true
+allow_run_async: false
+allow_ctas: false
+allow_cvas: false
+allow_dml: false
+allow_file_upload: false
+impersonate_user: true
+extra:
+  allows_virtual_table_explore: true
+  per_user_caching: true
+  engine_params:
+    connect_args:
+      source: superset
+  schemas_allowed_for_file_upload: []
+uuid: d757237b-fbed-5567-8e47-3b7d978b555f
+version: 1.0.0

@@ -12,16 +12,23 @@ Properties that matter:
   overwritePartitions(), so a retry or a backfill replaces the day, never
   appends a second copy.
 
-    spark-submit spark/jobs/daily_rollup.py --day 2026-11-25
+    python spark/jobs/daily_rollup.py --day 2026-11-25
+
+Launched by Dagster (asset gold/daily_rollup, one partition per day) through
+Dagster Pipes; run by hand it works the same without Dagster.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 from datetime import UTC, date, datetime, timedelta
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
+
+from firehose.config import get_settings
+from firehose.sparkconf import spark_conf
 
 SOURCE = "lake.silver.events"
 TARGET = "lake.gold.daily_rollup"
@@ -110,30 +117,50 @@ def rollup(events: DataFrame, day: date, snapshot_id: int) -> DataFrame:
     )
 
 
+def run(day: date) -> dict:
+    builder = SparkSession.builder.appName(f"daily_rollup_{day}")
+    for k, v in spark_conf(get_settings()).items():
+        builder = builder.config(k, v)
+    spark = builder.getOrCreate()
+    try:
+        spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.gold")
+        spark.sql(DDL)
+        snapshot_id = current_snapshot(spark, SOURCE)
+        pin_snapshot(spark, SOURCE, day, snapshot_id)
+        events = spark.read.option("snapshot-id", snapshot_id).table(SOURCE)
+        out = rollup(events, day, snapshot_id).cache()
+        rows = out.count()
+        if rows <= 1:  # only the '*' row: no events that day
+            raise SystemExit(f"no events in {SOURCE} for {day}; refusing to write an empty day")
+        out.writeTo(TARGET).overwritePartitions()
+        total = out.where("collection = '*'").first()
+        return {
+            "day": str(day),
+            "source_snapshot_id": snapshot_id,
+            "rows": rows,
+            "events": int(total.events),
+            "distinct_actors": int(total.distinct_actors),
+        }
+    finally:
+        spark.stop()
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--day", type=date.fromisoformat, default=(datetime.now(UTC) - timedelta(days=1)).date()
     )
     args = ap.parse_args()
+    # Dagster Pipes sets this variable when it launches the job.
+    if "DAGSTER_PIPES_CONTEXT" not in os.environ:  # run by hand
+        print(run(args.day))
+        return
+    from dagster_pipes import open_dagster_pipes
 
-    spark = SparkSession.builder.appName(f"daily_rollup_{args.day}").getOrCreate()
-    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.gold")
-    spark.sql(DDL)
-    snapshot_id = current_snapshot(spark, SOURCE)
-    pin_snapshot(spark, SOURCE, args.day, snapshot_id)
-    events = spark.read.option("snapshot-id", snapshot_id).table(SOURCE)
-    out = rollup(events, args.day, snapshot_id).cache()
-    rows = out.count()
-    if rows <= 1:  # only the '*' row: no events that day
-        raise SystemExit(f"no events in {SOURCE} for {args.day}; refusing to write an empty day")
-    out.writeTo(TARGET).overwritePartitions()
-    total = out.where("collection = '*'").first()
-    print(
-        f"daily_rollup day={args.day} snapshot={snapshot_id} rows={rows} "
-        f"events={total.events} distinct_actors={total.distinct_actors}"
-    )
-    spark.stop()
+    with open_dagster_pipes() as pipes:
+        result = run(args.day)
+        pipes.log.info(f"daily_rollup {result}")
+        pipes.report_asset_materialization(metadata=result)
 
 
 if __name__ == "__main__":

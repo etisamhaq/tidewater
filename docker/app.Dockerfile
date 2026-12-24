@@ -35,3 +35,38 @@ ENV DAGSTER_HOME=/opt/dagster DAGSTER_STORAGE_DIR=/opt/dagster/storage \
 RUN mkdir -p $DAGSTER_STORAGE_DIR && cp orchestration/dagster.yaml $DAGSTER_HOME/ && chown -R 10001 $DAGSTER_HOME
 USER 10001
 WORKDIR /app/orchestration
+
+# --- spark: the daily rollup (PySpark local mode + Iceberg) -----------------
+# Its own image because Spark bundles hundreds of Hadoop-era jars with known
+# vulnerabilities that only a Spark release can fix: they stay out of the
+# Dagster image, which is gated on fixable findings. On Kubernetes the daemon
+# starts it as a pod per run (Dagster Pipes); it opens no port.
+FROM base AS spark
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless \
+ && rm -rf /var/lib/apt/lists/*
+ADD https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/1.9.1/iceberg-spark-runtime-3.5_2.12-1.9.1.jar /opt/jars/
+ADD https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.9.1/iceberg-aws-bundle-1.9.1.jar /opt/jars/
+RUN chmod 644 /opt/jars/*.jar
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 SPARK_JOBS_DIR=/app/spark/jobs
+COPY pyproject.toml uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --no-dev --group spark --no-install-project
+COPY src ./src
+COPY spark ./spark
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --group spark
+USER 10001
+ENTRYPOINT ["python"]
+
+# --- orchestration-local: Compose's Dagster daemon -------------------------
+# Locally there is no Kubernetes to start a pod, so the daemon runs the rollup
+# as a subprocess and needs Spark itself. Never pushed or deployed.
+FROM orchestration AS orchestration-local
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=spark /opt/jars /opt/jars
+COPY spark /app/spark
+RUN --mount=type=cache,target=/root/.cache/uv cd /app \
+ && uv sync --frozen --no-dev --group orchestration --group spark
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 SPARK_JOBS_DIR=/app/spark/jobs
+USER 10001

@@ -1,0 +1,32 @@
+# What consumes the models: the Superset dashboards (infra/superset, deployed
+# from Git). In dbt's lineage and docs, a model shows the dashboards it feeds.
+exposures:
+- name: superset_network_activity
+  label: Network activity (Superset)
+  type: dashboard
+  maturity: high
+  url: http://localhost:8088/superset/dashboard/network-activity/
+  owner: {name: Data platform}
+  depends_on: [ref('activity_hourly'), ref('language_daily'), ref('collections_seen')]
+- name: superset_engagement
+  label: Engagement (Superset)
+  type: dashboard
+  maturity: high
+  url: http://localhost:8088/superset/dashboard/engagement/
+  owner: {name: Data platform}
+  depends_on: [ref('fct_engagement'), ref('post_engagement_7d')]
+- name: superset_governance
+  label: Governance (Superset)
+  type: dashboard
+  maturity: high
+  url: http://localhost:8088/superset/dashboard/governance/
+  owner: {name: Data platform}
+  depends_on: [ref('erasure_sla_daily')]
+- name: superset_daily_exact_figures
+  label: Daily exact figures (Superset)
+  type: dashboard
+  maturity: medium
+  description: gold.daily_rollup, written by the Spark job from silver.events (not a dbt model).
+  url: http://localhost:8088/superset/dashboard/daily-exact-figures/
+  owner: {name: Data platform}
+  depends_on: [ref('events')]

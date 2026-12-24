@@ -1,0 +1,26 @@
+slice_name: Erasure SLO breaches (over 15 minutes), last 30 days
+description: null
+certified_by: null
+certification_details: null
+viz_type: big_number_total
+params:
+  viz_type: big_number_total
+  metric:
+    expressionType: SIMPLE
+    column:
+      column_name: breaches_15m
+    aggregate: SUM
+    label: SUM(breaches_15m)
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: Last month
+  subheader: requests applied later than the 15-minute target
+  datasource: 155ed305-988d-51f9-ac7b-ffb2312e504c__table
+query_context: null
+cache_timeout: null
+uuid: 342bbb0b-5175-5b93-b1f4-e84994e30164
+version: 1.0.0
+dataset_uuid: 155ed305-988d-51f9-ac7b-ffb2312e504c

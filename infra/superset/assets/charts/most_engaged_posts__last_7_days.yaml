@@ -1,0 +1,24 @@
+slice_name: Most engaged posts, last 7 days
+description: null
+certified_by: null
+certification_details: null
+viz_type: table
+params:
+  viz_type: table
+  query_mode: raw
+  all_columns:
+  - post_uri
+  - likes
+  - reposts
+  - interactions
+  order_by_cols:
+  - '["interactions", false]'
+  row_limit: 50
+  adhoc_filters: []
+  server_pagination: false
+  datasource: a6f88c8f-caec-5e71-999b-be2a4725ce17__table
+query_context: null
+cache_timeout: null
+uuid: a1395e71-970d-5964-8597-416e509f04b4
+version: 1.0.0
+dataset_uuid: a6f88c8f-caec-5e71-999b-be2a4725ce17

@@ -1,5 +1,6 @@
--- Every applied erasure request must be absent from every silver record table.
--- A row here means a deleted post, like, repost or follow is still readable.
+-- Every applied erasure request must be absent from every silver record table
+-- and from the gold facts. A row here means a deleted post, like, repost or
+-- follow is still readable.
 -- Two equi-joins, not one join on "record match OR account match": Trino cannot
 -- hash-join an OR, so that form compared every record with every request.
 with applied as (
@@ -12,6 +13,8 @@ current_records as (
     union all select uri, did from {{ ref('likes') }}
     union all select uri, did from {{ ref('reposts') }}
     union all select uri, did from {{ ref('follows') }}
+    union all select post_uri, author_did from {{ ref('fct_posts') }}
+    union all select engagement_uri, actor_did from {{ ref('fct_engagement') }}
 )
 select c.uri
 from current_records c

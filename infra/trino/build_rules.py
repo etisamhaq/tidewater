@@ -44,26 +44,47 @@ def null(col: str) -> dict:
     return {"name": col, "mask": "CAST(NULL AS varchar)"}
 
 
-HIDE_ACCOUNTS = {
-    "filter": "did NOT IN (SELECT did FROM lake.silver.accounts WHERE status IN ("
-    + ", ".join(f"'{s}'" for s in HIDDEN_STATUSES)
-    + ") AND did IS NOT NULL)",
-    "filter_environment": AS_PIPELINE,
-}
+def hide_accounts(col: str = "did") -> dict:
+    return {
+        "filter": f"{col} NOT IN (SELECT did FROM lake.silver.accounts WHERE status IN ("
+        + ", ".join(f"'{s}'" for s in HIDDEN_STATUSES)
+        + ") AND did IS NOT NULL)",
+        "filter_environment": AS_PIPELINE,
+    }
 
-# analyst-readable tables that hold identifiers: table -> (row filter?, masks)
+
+# (schema, table) -> (row filter column or None, column masks). Every table
+# analysts may read is listed: the rest of gold is not readable by default, so
+# a new table with identifiers cannot leak before it has masks here.
 ANALYST_TABLES = {
-    ("gold", "post_engagement_7d"): (False, [pseudonym("post_uri")]),
+    ("gold", "post_engagement_7d"): (None, [pseudonym("post_uri")]),
+    (
+        "gold",
+        "activity_hourly|collections_seen|language_daily|erasure_sla_daily|dim_date|daily_rollup",
+    ): (
+        None,
+        [],
+    ),
+    ("gold", "fct_posts"): (
+        "author_did",
+        [pseudonym(c) for c in ("post_uri", "author_did", "reply_root_uri")],
+    ),
+    ("gold", "fct_engagement"): (
+        "actor_did",
+        [pseudonym(c) for c in ("engagement_uri", "actor_did", "subject_uri", "subject_did")],
+    ),
+    ("gold", "dim_account"): ("did", [pseudonym("did"), pseudonym("account_version_id")]),
+    ("gold", "trending_windows"): (None, [pseudonym("post_uri")]),
     ("silver", "posts"): (
-        True,
+        "did",
         [null("text"), null("cid")]
         + [pseudonym(c) for c in ("did", "uri", "reply_parent_uri", "reply_root_uri")],
     ),
     ("silver", "likes|reposts"): (
-        True,
+        "did",
         [pseudonym(c) for c in ("did", "uri", "subject_uri", "subject_did")],
     ),
-    ("silver", "follows"): (True, [pseudonym(c) for c in ("did", "uri", "subject_did")]),
+    ("silver", "follows"): ("did", [pseudonym(c) for c in ("did", "uri", "subject_did")]),
 }
 
 
@@ -74,8 +95,9 @@ def rules() -> dict:
             "privileges": ["SELECT", "INSERT", "DELETE", "UPDATE", "OWNERSHIP", "GRANT_SELECT"],
         }
     ]
-    # First match wins: specific gold tables before the gold-wide rule.
-    for (schema, table), (hide, masks) in ANALYST_TABLES.items():
+    # First match wins. No schema-wide gold rule: a gold table is readable by
+    # analysts only once it is listed in ANALYST_TABLES.
+    for (schema, table), (hide_col, masks) in ANALYST_TABLES.items():
         rule = {
             "group": ANALYSTS,
             "catalog": "lake",
@@ -83,15 +105,11 @@ def rules() -> dict:
             "table": table,
             "privileges": ["SELECT"],
         }
-        if hide:
-            rule |= HIDE_ACCOUNTS
-        rule["columns"] = masks
+        if hide_col:
+            rule |= hide_accounts(hide_col)
+        if masks:
+            rule["columns"] = masks
         tables.append(rule)
-        if schema == "gold" and table == "post_engagement_7d":
-            # Other gold tables hold aggregates only.
-            tables.append(
-                {"group": ANALYSTS, "catalog": "lake", "schema": "gold", "privileges": ["SELECT"]}
-            )
     tables.append(
         {
             "group": ANALYSTS,
@@ -120,6 +138,16 @@ def rules() -> dict:
         # /metrics (OpenMetrics) and the other management endpoints. Prometheus
         # scrapes as "monitoring", which can read no data at all.
         "system_information": [{"user": "admin|monitoring", "allow": ["read"]}],
+        # Superset authenticates as itself and runs each query as the person
+        # who asked (user impersonation), never as a service identity. Applies
+        # where Trino authenticates (AWS); locally there is no principal.
+        "impersonation": [
+            {
+                "original_user": "superset",
+                "new_user": "(?!(admin|pipeline|monitoring|superset)$).+",
+                "allow": True,
+            },
+        ],
     }
 
 

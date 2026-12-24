@@ -2,10 +2,16 @@
 # an account), content (user-authored text or its hash) or none.
 # scripts/check_pii.py fails CI on an unclassified column, and on an identifier or
 # content column an analyst could read unmasked (infra/trino/build_rules.py).
+# Every gold model has an enforced contract: a change to a column name or type
+# fails the build instead of breaking a dashboard. Breaking changes get a new
+# model version (versions:), keeping the old one until consumers move.
 version: 2
 models:
 - name: activity_hourly
   description: Events per hour, kind, collection and operation.
+  config:
+    contract:
+      enforced: true
   data_tests:
   - dbt_utils_free_unique_combination:
       arguments:
@@ -16,112 +22,329 @@ models:
         - operation
   columns:
   - name: hour
+    data_type: timestamp(6) with time zone
     meta:
       pii: none
   - name: kind
+    data_type: varchar
     meta:
       pii: none
   - name: collection
+    data_type: varchar
     meta:
       pii: none
   - name: operation
+    data_type: varchar
     meta:
       pii: none
   - name: events
     data_tests:
     - not_null
+    data_type: bigint
     meta:
       pii: none
   - name: approx_actors
+    data_type: bigint
     meta:
       pii: none
   - name: _watermark
+    data_type: timestamp(6) with time zone
     meta:
       pii: none
 - name: post_engagement_7d
+  config:
+    contract:
+      enforced: true
   columns:
   - name: post_uri
     description: Masked (keyed pseudonym) for analysts.
     data_tests:
     - unique
     - not_null
+    data_type: varchar
     meta:
       pii: identifier
   - name: likes
+    data_type: bigint
     meta:
       pii: none
   - name: reposts
+    data_type: bigint
     meta:
       pii: none
   - name: interactions
+    data_type: bigint
     meta:
       pii: none
 - name: collections_seen
+  config:
+    contract:
+      enforced: true
   columns:
   - name: collection
     data_tests:
     - unique
     - not_null
+    data_type: varchar
     meta:
       pii: none
   - name: first_seen
+    data_type: timestamp(6) with time zone
     meta:
       pii: none
   - name: last_seen
+    data_type: timestamp(6) with time zone
     meta:
       pii: none
   - name: events
+    data_type: bigint
     meta:
       pii: none
   - name: namespace
+    data_type: varchar
     meta:
       pii: none
   - name: _watermark
+    data_type: timestamp(6) with time zone
     meta:
       pii: none
 - name: language_daily
+  config:
+    contract:
+      enforced: true
   columns:
   - name: day
+    data_type: date
     meta:
       pii: none
   - name: primary_lang
+    data_type: varchar
     meta:
       pii: none
   - name: posts
+    data_type: bigint
     meta:
       pii: none
   - name: replies
+    data_type: bigint
     meta:
       pii: none
   - name: approx_authors
+    data_type: bigint
     meta:
       pii: none
   - name: avg_text_length
+    data_type: double
     meta:
       pii: none
 - name: erasure_sla_daily
+  config:
+    contract:
+      enforced: true
   columns:
   - name: day
+    data_type: date
     meta:
       pii: none
   - name: scope
+    data_type: varchar
     meta:
       pii: none
   - name: requests
+    data_type: bigint
     meta:
       pii: none
   - name: applied
+    data_type: bigint
     meta:
       pii: none
   - name: p50_seconds
+    data_type: double
     meta:
       pii: none
   - name: p95_seconds
+    data_type: double
     meta:
       pii: none
   - name: max_seconds
+    data_type: double
     meta:
       pii: none
   - name: breaches_15m
+    data_type: bigint
+    meta:
+      pii: none
+- name: dim_date
+  description: Calendar dimension, 2024 to 2030. Facts join on date_day.
+  config:
+    contract:
+      enforced: true
+  columns:
+  - name: date_day
+    data_type: date
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: none
+  - name: year
+    data_type: bigint
+    meta:
+      pii: none
+  - name: quarter
+    data_type: bigint
+    meta:
+      pii: none
+  - name: month
+    data_type: bigint
+    meta:
+      pii: none
+  - name: month_name
+    data_type: varchar
+    meta:
+      pii: none
+  - name: iso_week
+    data_type: bigint
+    meta:
+      pii: none
+  - name: iso_day_of_week
+    data_type: bigint
+    meta:
+      pii: none
+  - name: day_name
+    data_type: varchar
+    meta:
+      pii: none
+  - name: is_weekend
+    data_type: boolean
+    meta:
+      pii: none
+- name: fct_posts
+  description: Fact, grain one post (current version). Keys and measures; the text stays in silver.
+  config:
+    contract:
+      enforced: true
+  columns:
+  - name: post_uri
+    description: Masked (keyed pseudonym) for analysts.
+    data_type: varchar
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: author_did
+    description: Masked for analysts. Joins dim_account.did.
+    data_type: varchar
+    data_tests:
+    - not_null
+    meta:
+      pii: identifier
+  - name: date_day
+    description: Event date (UTC). Joins dim_date.
+    data_type: date
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_date')
+          field: date_day
+    meta:
+      pii: none
+  - name: created_at
+    description: Client-claimed creation time.
+    data_type: timestamp(6) with time zone
+    meta:
+      pii: none
+  - name: event_ts
+    data_type: timestamp(6) with time zone
+    meta:
+      pii: none
+  - name: primary_lang
+    data_type: varchar
+    meta:
+      pii: none
+  - name: text_length
+    data_type: bigint
+    meta:
+      pii: none
+  - name: is_reply
+    data_type: boolean
+    meta:
+      pii: none
+  - name: reply_root_uri
+    description: Thread root. Masked for analysts.
+    data_type: varchar
+    meta:
+      pii: identifier
+  - name: embed_type
+    data_type: varchar
+    meta:
+      pii: none
+  - name: _processed_at
+    data_type: timestamp(6) with time zone
+    meta:
+      pii: none
+- name: fct_engagement
+  description: Fact, grain one like or repost (not undone).
+  config:
+    contract:
+      enforced: true
+  columns:
+  - name: engagement_uri
+    description: The like or repost record. Masked for analysts.
+    data_type: varchar
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: engagement_type
+    data_type: varchar
+    data_tests:
+    - not_null
+    - accepted_values:
+        arguments:
+          values:
+          - like
+          - repost
+    meta:
+      pii: none
+  - name: actor_did
+    description: Who liked or reposted. Masked for analysts.
+    data_type: varchar
+    data_tests:
+    - not_null
+    meta:
+      pii: identifier
+  - name: subject_uri
+    description: What was liked or reposted. Masked for analysts.
+    data_type: varchar
+    meta:
+      pii: identifier
+  - name: subject_did
+    description: Its author. Masked for analysts.
+    data_type: varchar
+    meta:
+      pii: identifier
+  - name: date_day
+    description: Event date (UTC). Joins dim_date.
+    data_type: date
+    data_tests:
+    - relationships:
+        arguments:
+          to: ref('dim_date')
+          field: date_day
+    meta:
+      pii: none
+  - name: created_at
+    data_type: timestamp(6) with time zone
+    meta:
+      pii: none
+  - name: event_ts
+    data_type: timestamp(6) with time zone
+    meta:
+      pii: none
+  - name: _processed_at
+    data_type: timestamp(6) with time zone
     meta:
       pii: none

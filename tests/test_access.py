@@ -62,7 +62,9 @@ def world():
     follow = syn.commit(20, author=author, collection="app.bsky.graph.follow", rkey=f"f{run}")
     follow["commit"]["record"]["subject"] = syn.did(hidden)
     gone = syn.account(30, author=hidden, active=False, status="deactivated")
-    events = [post, reply, *likes, repost, follow, gone]
+    # The author's account is active: visible to analysts in gold.dim_account.
+    here = syn.account(31, author=author, active=True, status="active")
+    events = [post, reply, *likes, repost, follow, gone, here]
     now = int(time.time() * 1e6)
     for i, ev in enumerate(events):
         ev["time_us"] = now + i
@@ -77,11 +79,13 @@ def world():
         lambda: _rows(
             pipeline,
             f"SELECT count(*) AS n FROM lake.bronze.events WHERE strpos(rev, '{run}') > 0 "
-            f"OR did = '{syn.did(hidden)}'",
+            f"OR did = '{syn.did(hidden)}' OR (kind = 'account' AND did = '{syn.did(author)}')",
         )[0]["n"]
         >= len(events),
     )
-    dbt("run", "--select", "silver", "gold.post_engagement_7d")
+    dbt("run", "--select", "silver", "gold.post_engagement_7d", "fct_posts", "fct_engagement")
+    dbt("run", "--select", "dim_date")
+    dbt("snapshot", "--select", "dim_account")
     key = _rows(pipeline, "SELECT key_hex FROM lake.governance.pseudonym_key")[0]["key_hex"]
     return {
         "run": run,
@@ -100,7 +104,10 @@ def test_restricted_schemas_are_denied(world, table):
         _rows(world["analyst"], f"SELECT * FROM lake.{table} LIMIT 1")
 
 
-@pytest.mark.parametrize("table", [*TABLES, "gold.post_engagement_7d"])
+STAR = ["gold.fct_posts", "gold.fct_engagement", "gold.dim_account"]
+
+
+@pytest.mark.parametrize("table", [*TABLES, "gold.post_engagement_7d", *STAR])
 def test_no_identifier_is_readable(world, table):
     rows = _rows(world["analyst"], f"SELECT * FROM lake.{table} LIMIT 5000")
     assert rows, f"{table} is empty for the analyst: nothing was checked"
@@ -156,3 +163,32 @@ def test_analyst_reads_are_audited(world):
     assert row["user"] == "analyst"
     assert "lake.silver.posts" in row["tables"]
     assert "lake.silver.posts.rkey" in row["columns"]
+
+
+def test_star_schema_is_masked_joinable_and_filtered(world):
+    a = world["analyst"]
+    author = _pseudonym(world["key"], world["author"])
+    post = _pseudonym(world["key"], world["post_uri"])
+    fact = _rows(
+        a, f"SELECT author_did, is_reply FROM lake.gold.fct_posts WHERE post_uri = '{post}'"
+    )
+    assert fact == [{"author_did": author, "is_reply": False}]
+    # Same pseudonyms as silver, so facts, dimensions and silver still join.
+    likes = _rows(
+        a,
+        "SELECT count(*) AS n FROM lake.gold.fct_engagement e JOIN lake.gold.fct_posts p "
+        f"ON e.subject_uri = p.post_uri WHERE p.post_uri = '{post}' AND e.engagement_type = 'like'",
+    )
+    assert likes == [{"n": 5}]
+    dated = _rows(
+        a,
+        "SELECT d.year FROM lake.gold.fct_posts p JOIN lake.gold.dim_date d USING (date_day) "
+        f"WHERE p.post_uri = '{post}'",
+    )
+    assert len(dated) == 1
+    # The deactivated account's rows are hidden here as in silver.
+    hidden = world["hidden"]
+    for table, col in [("fct_posts", "author_did"), ("dim_account", "did")]:
+        sql = f"SELECT count(*) AS n FROM lake.gold.{table} WHERE {col} = "
+        assert _rows(world["pipeline"], sql + f"'{hidden}'")[0]["n"] >= 1
+        assert _rows(a, sql + f"'{_pseudonym(world['key'], hidden)}'")[0]["n"] == 0

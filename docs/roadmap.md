@@ -435,6 +435,39 @@ Dagster and Argo CD (configuration at deployment, phase 2).
 accounts) completes with reconciliation and erasure tests passing; gold has a
 documented star schema with contracts.
 
+**Status (Dec 2026), in progress.** *Orchestration consolidated (D1, ADR 0010):*
+Airflow, the standalone Spark cluster and the Airflow metadata database are
+gone. The exact rollup is the partitioned Dagster asset `gold/daily_rollup`
+(00:30 UTC, partition backfills), with Trino reconciliation as its asset check;
+Spark runs in local mode through Dagster Pipes, as a pod from its own image on
+Kubernetes. An integration test runs the job and reconciles it in CI.
+*Star schema:* `fct_posts`, `fct_engagement`, `dim_account` (SCD type 2, a dbt
+snapshot of account status) and `dim_date` in gold, erasure-covered, masked and
+filtered for analysts like silver, with enforced contracts on every gold model.
+`dim_account` history starts when the snapshot is first built (account events
+before that are not replayed).
+*Full reconciliation:* every daily partition first checks that bronze and
+silver.events hold exactly the same event ids for the day (16 hash buckets per
+day to stay inside Trino's memory; 2.9M ids in 52 s locally), as the asset
+check `silver_matches_bronze`; the rollup is not computed from an incomplete day.
+*Superset:* 6.1 under the Compose profile `bi` (`make up-bi`), the four
+dashboards from phase 2 generated as code from the dbt contracts and imported
+at startup, Trino user impersonation, a per-user Redis cache with a 10-minute
+TTL, and the CI test from phase 3 (the same query returns pseudonyms to
+`analyst`, raw values to `admin`, and the cache never crosses users). The
+Kubernetes deployment (Helm chart, metadata on RDS, OIDC sign-in) is part of
+the AWS deployment in phase 2.
+*dbt hardening:* contracts on every gold model; unit tests for the silver
+dedup and extraction logic and the engagement fact (with a deliberately wrong
+expectation confirmed to fail); exposures for the four dashboards; the docs
+site (with catalog) published by CI as an artifact on every run.
+*Stream history:* the Flink job also writes its trending windows to
+`gold.trending_windows` (Iceberg sink, exactly once, from the committed topic),
+covered by erasure, masks and maintenance; verified locally (CI does not run
+Flink). MiniCluster unit tests are not done (the job is SQL, not Java).
+*Remaining in this phase:* the historical backfill; versioned models (none
+needed until a breaking change).
+
 ### Phase 5: Observability and reliability (2 weeks)
 
 - kube-prometheus-stack with exporters/ServiceMonitors for Kafka (MSK open

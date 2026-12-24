@@ -1,0 +1,33 @@
+slice_name: Events per hour by record type
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_line
+params:
+  viz_type: echarts_timeseries_line
+  x_axis: hour
+  time_grain_sqla: PT1H
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: events
+    aggregate: SUM
+    label: SUM(events)
+  groupby:
+  - collection
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: hour
+    operator: TEMPORAL_RANGE
+    comparator: Last week
+  series_limit: 8
+  row_limit: 10000
+  show_legend: true
+  rich_tooltip: true
+  datasource: c79b5c50-a2ef-5fdd-900c-0827bf09ff47__table
+query_context: null
+cache_timeout: null
+uuid: 953ec428-ad28-55ff-af51-9eec7ef3ea0a
+version: 1.0.0
+dataset_uuid: c79b5c50-a2ef-5fdd-900c-0827bf09ff47

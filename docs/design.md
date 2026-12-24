@@ -50,7 +50,8 @@ Jetstream ──ws──▶ ingest ──▶ Kafka jetstream.raw (6 partitions, 
                                  │
                                  ▼
              dbt gold: activity_hourly · post_engagement_7d · language_daily ·
-                       collections_seen · erasure_sla_daily
+                       collections_seen · erasure_sla_daily ·
+                       star schema: fct_posts · fct_engagement · dim_account · dim_date
                                  │  hourly
                                  ▼
              maintenance: retention → OPTIMIZE → expire_snapshots → remove_orphan_files
@@ -94,8 +95,40 @@ the `analyst` role cannot read it.
 deduplicated, typed fields extracted from the payload. `silver.posts.text`,
 `did` and `uri` are masked for `analyst` by Trino column masks.
 
-`gold.*`: aggregates with no post text. `post_engagement_7d` keeps post URIs
-(identifiers) and is cleaned by erasure.
+`gold.*`: no post text. Aggregates (`activity_hourly`, `language_daily`,
+`collections_seen`, `erasure_sla_daily`, `post_engagement_7d`) and a star schema
+for BI:
+
+| Table | Grain | Keys |
+|---|---|---|
+| `fct_posts` | one post (current version) | `post_uri`; `author_did` → `dim_account`, `date_day` → `dim_date` |
+| `fct_engagement` | one like or repost | `engagement_uri`; `actor_did`, `subject_did` → `dim_account`; `subject_uri` → `fct_posts`; `date_day` → `dim_date` |
+| `dim_account` | one account status over a time range (SCD type 2, a dbt snapshot of `silver.accounts`) | `did`, `valid_from`, `valid_to` (null when current) |
+| `dim_date` | one day, 2024–2030 | `date_day` |
+
+The facts merge incrementally from silver after the erasure step; rows erased
+later are deleted from them (and from `dim_account` for erased accounts) by the
+erasure job, and `no_erased_records_in_silver` checks the facts too. Every gold
+model has an enforced dbt contract (names and types), so a breaking change
+fails the build, not a dashboard.
+
+## Dashboards
+
+Superset (Compose profile `bi`) is the consumption layer. Its four dashboards
+(network activity, engagement, governance, daily exact figures) are generated
+from `infra/superset/build_assets.py`, with dataset columns read from the dbt
+contracts, and imported at startup, so a dashboard change is a reviewed PR and
+CI fails if the committed YAML is stale.
+
+The Trino connection impersonates the logged-in user: every query runs in
+Trino as that person, so masks, row filters and denials apply exactly as in
+any other client. Superset roles decide only which dashboards someone can
+open. Results are cached in Redis for 10 minutes, under the 15-minute erasure
+target, and per user (`CACHE_IMPERSONATION`, off by default in Superset: without
+it the first viewer's unmasked results were served to every later viewer of
+the chart; `tests/test_superset.py` checks both cases in CI). On AWS Superset
+authenticates to Trino as its own service account and may impersonate people
+but never a service identity (an `impersonation` rule in the Trino rules).
 
 ## Access control
 
@@ -105,7 +138,7 @@ CI checks the generated `rules.json` copies):
 | Role | bronze | silver | gold | governance |
 |---|---|---|---|---|
 | `pipeline`, `admin` | read/write | read/write | read/write | read/write |
-| `analyst` | denied | read, masked, rows of hidden accounts filtered | read, `post_uri` masked | denied |
+| `analyst` | denied | read, masked, rows of hidden accounts filtered | listed tables only; identifiers masked, hidden accounts filtered in the star schema | denied |
 
 For `analyst`, every identifier (DIDs and `at://` URIs, including reply and
 subject references) is replaced by a **keyed HMAC-SHA256** pseudonym. Keyed,

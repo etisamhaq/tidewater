@@ -3,21 +3,21 @@ DBT := cd dbt && uv run dbt
 export AWS_REQUEST_CHECKSUM_CALCULATION := when_required
 
 
-.PHONY: up-batch test-dags up-stream trending catch-up promote gameday
+.PHONY: daily-batch up-bi up-stream trending catch-up promote gameday
 .PHONY: help setup up down nuke status test test-integration lint fmt dbt-build \
         transform maintain erasure bench kind-up kind-down dashboard
 
 help:  ## Show targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
 
-setup:  ## Install Python deps (uv) for dev + orchestration
-	uv sync --group dev --group orchestration
+setup:  ## Install Python deps (uv) for dev, orchestration and the Spark job
+	uv sync --group dev --group orchestration --group spark
 
 up:  ## Build images and start the whole stack (live ingest begins immediately)
 	docker compose up -d --build
 
-up-batch:  ## Also start the daily batch: Spark cluster + Airflow (UI :8088, admin/admin)
-	docker compose --profile batch up -d --build
+up-bi:  ## Also start Superset (http://localhost:8088, admin/admin or analyst/analyst)
+	docker compose --profile bi up -d --build
 
 up-stream:  ## Also start Flink + the trending-posts job (UI :8091)
 	docker compose --profile stream up -d --build
@@ -26,7 +26,7 @@ trending:  ## Latest committed window from the Flink job
 	uv run firehose trending
 
 down:  ## Stop the stack, keep data
-	docker compose --profile batch --profile stream down
+	docker compose --profile bi --profile stream down
 
 nuke:  ## Stop the stack and DELETE all data volumes
 	docker compose down -v
@@ -52,16 +52,11 @@ test-integration:  ## Exactly-once, fencing and erasure proofs (pauses the live 
 	uv run pytest -m integration -q; status=$$?; \
 	  docker compose start writer ingest dagster-daemon; exit $$status
 
-test-dags:  ## Every Airflow DAG imports cleanly, inside the real Airflow image
-	@# No airflow-db here (--no-deps): skip the entrypoint's wait for the
-	@# metadata DB and point Airflow at a throwaway SQLite file instead.
-	docker compose --profile batch run --rm --no-deps \
-	  -e CONNECTION_CHECK_MAX_COUNT=0 \
-	  -e AIRFLOW__DATABASE__SQL_ALCHEMY_CONN=sqlite:////tmp/airflow.db \
-	  -e AIRFLOW__CORE__EXECUTOR=SequentialExecutor \
-	  airflow-scheduler python -c \
-	  "from airflow.models import DagBag; b = DagBag('/opt/airflow/dags', include_examples=False); \
-	   assert not b.import_errors, b.import_errors; assert b.dags, 'no DAGs'; print(sorted(b.dags))"
+daily-batch:  ## Run the exact daily rollup for DAY (default yesterday) and reconcile it with Trino
+	uv run python spark/jobs/daily_rollup.py $(if $(DAY),--day $(DAY))
+	uv run python -c "from datetime import date, timedelta; from firehose.config import get_settings; \
+	  from firehose.reconcile import reconcile_day; \
+	  print(reconcile_day(get_settings(), date.fromisoformat('$(DAY)') if '$(DAY)' else date.today() - timedelta(days=1)))"
 
 catch-up:  ## After an outage: run silver in bounded batches until it has all of bronze
 	@until uv run python -c "from firehose.erasure import connect, execute; from firehose.config import get_settings; \
@@ -91,7 +86,8 @@ dashboard:  ## Regenerate the Grafana dashboard JSON
 kind-up:  ## Deploy to a local kind cluster (stop `make up` first: ~4 GB RAM each)
 	kind create cluster --name firehose --config k8s/kind-cluster.yaml
 	docker compose build
-	kind load docker-image firehose-app:dev firehose-orchestration:dev firehose-catalog:dev --name firehose
+	docker build -q -f docker/app.Dockerfile --target spark -t firehose-spark:dev .
+	kind load docker-image firehose-app:dev firehose-orchestration:dev firehose-spark:dev firehose-catalog:dev --name firehose
 	kubectl apply -k k8s/overlays/kind
 	kubectl -n firehose wait --for=condition=complete job/init --timeout=10m
 	kubectl -n firehose rollout status deploy/writer deploy/ingest --timeout=5m
