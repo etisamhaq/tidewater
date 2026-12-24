@@ -23,6 +23,10 @@ vars:
   # two logs only look inside this window. tests/test_retention.py keeps the
   # two values equal.
   event_log_retention_days: 30
+  # Hours of bronze below silver's watermark that bronze_reconciles_with_silver
+  # compares on every run (a full sweep of the lake is a daily job).
+  reconcile_window_hours: 2
+
 models:
   firehose:
     +on_schema_change: append_new_columns
