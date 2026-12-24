@@ -49,7 +49,7 @@ jobs:
         run: python infra/trino/build_rules.py && git diff --exit-code infra/trino/etc/rules.json k8s/platform/trino/rules.json
       - name: Trino settings are the same in Compose and Kubernetes
         run: |
-          for f in config.properties access-control.properties resource-groups.properties resource-groups.json event-listener.properties; do
+          for f in config.properties access-control.properties resource-groups.properties resource-groups.json event-listener.properties group-provider.properties; do
             cmp "infra/trino/etc/$f" "k8s/platform/trino/$f"
           done
 

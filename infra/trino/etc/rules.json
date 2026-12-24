@@ -6,7 +6,7 @@
       "allow": "all"
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "allow": "read-only"
     },
@@ -25,7 +25,7 @@
       "owner": true
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "schema": "gold|silver|information_schema",
       "owner": false
@@ -44,7 +44,7 @@
       ]
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "schema": "gold",
       "table": "post_engagement_7d",
@@ -62,7 +62,7 @@
       ]
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "schema": "gold",
       "privileges": [
@@ -70,7 +70,7 @@
       ]
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "schema": "silver",
       "table": "posts",
@@ -121,7 +121,7 @@
       ]
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "schema": "silver",
       "table": "likes|reposts",
@@ -164,7 +164,7 @@
       ]
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "schema": "silver",
       "table": "follows",
@@ -200,7 +200,7 @@
       ]
     },
     {
-      "user": "analyst",
+      "group": "analysts",
       "catalog": "lake",
       "schema": "information_schema",
       "privileges": [

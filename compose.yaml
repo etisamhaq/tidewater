@@ -170,6 +170,8 @@ services:
       # Access audit: every completed query is published to Kafka (who, which
       # tables and columns); `firehose audit` lands it in governance.query_log.
       - ./infra/trino/etc/event-listener.properties:/etc/trino/event-listener.properties:ro
+      - ./infra/trino/etc/group-provider.properties:/etc/trino/group-provider.properties:ro
+      - ./infra/trino/etc/groups.txt:/etc/trino/groups.txt:ro
     ports: ["127.0.0.1:8080:8080"]
     depends_on: [catalog]
     healthcheck:

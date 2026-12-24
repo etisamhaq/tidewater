@@ -12,6 +12,8 @@ configMapGenerator:
       - resource-groups.properties
       - resource-groups.json
       - event-listener.properties
+      - group-provider.properties
+      - groups.txt
   - name: trino-catalog
     files:
       - lake.properties

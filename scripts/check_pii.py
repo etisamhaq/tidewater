@@ -27,9 +27,11 @@ PERSONAL = {"identifier", "content"}
 
 
 def analyst_access(rules: dict, schema: str, table: str) -> tuple[bool, set[str]]:
-    """(can read, masked columns) for the analyst, by Trino's first-match rule."""
+    """(can read, masked columns) for the analysts group, by Trino's first-match rule."""
     for rule in rules["tables"]:
         if not re.fullmatch(rule.get("user", ".*"), "analyst"):
+            continue
+        if not re.fullmatch(rule.get("group", ".*"), "analysts"):
             continue
         if not re.fullmatch(rule.get("catalog", ".*"), "lake"):
             continue
