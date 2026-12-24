@@ -53,6 +53,8 @@ TABLES = [
     "lake.gold.fct_posts",
     "lake.gold.fct_engagement",
     "lake.gold.dim_account",
+    # Flink commits every checkpoint (30 s): many small files, compacted here.
+    "lake.gold.trending_windows",
     "lake.governance.erasure_requests",
     "lake.governance.erasure_runs",
     "lake.governance.query_log",

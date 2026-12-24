@@ -181,6 +181,24 @@
     {
       "group": "analysts",
       "catalog": "lake",
+      "schema": "gold",
+      "table": "trending_windows",
+      "privileges": [
+        "SELECT"
+      ],
+      "columns": [
+        {
+          "name": "post_uri",
+          "mask": "to_hex(hmac_sha256(to_utf8(post_uri), from_hex((SELECT key_hex FROM lake.governance.pseudonym_key))))",
+          "mask_environment": {
+            "user": "pipeline"
+          }
+        }
+      ]
+    },
+    {
+      "group": "analysts",
+      "catalog": "lake",
       "schema": "silver",
       "table": "posts",
       "privileges": [

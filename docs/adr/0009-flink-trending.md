@@ -51,3 +51,14 @@ A Flink SQL job (`flink/jobs/trending.sql`) on a Flink 1.20 session cluster:
 - The job is submitted to a session cluster by the SQL client; production would
   use the Flink Kubernetes Operator with an application-mode deployment and
   checkpoints on S3 instead of a local volume.
+
+## Update (December 2026): history in Iceberg
+
+The same job now also copies every window it publishes into
+`lake.gold.trending_windows`, so past windows are queryable in Trino and
+Superset. The copy reads `trending.posts` back with `read_committed` (rather
+than computing the windows twice), so the table holds exactly what the feed
+published; the Iceberg sink commits on the same checkpoints, exactly once.
+The table holds post URIs: the erasure job deletes from it, analysts see
+pseudonyms, and maintenance compacts the one-file-per-checkpoint commits.
+

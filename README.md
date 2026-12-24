@@ -30,6 +30,7 @@ flowchart LR
   K --> W[lake writer<br/>contract check]
   K --> F[Flink SQL<br/>trending posts<br/>5 min sliding window]
   F -->|exactly-once| TP[(trending.posts)]
+  TP -->|exactly-once| TH[(gold.trending_windows<br/>history)]
   W -->|rejects| D[(jetstream.dlq)]
   W -->|data + offsets<br/>in one commit| B[(bronze.events<br/>Iceberg)]
   subgraph Dagster every 5 min

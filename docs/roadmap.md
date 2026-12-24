@@ -461,8 +461,12 @@ the AWS deployment in phase 2.
 dedup and extraction logic and the engagement fact (with a deliberately wrong
 expectation confirmed to fail); exposures for the four dashboards; the docs
 site (with catalog) published by CI as an artifact on every run.
-*Remaining in this phase:* the historical backfill, Flink trending windows to
-Iceberg, versioned models (none needed until a breaking change).
+*Stream history:* the Flink job also writes its trending windows to
+`gold.trending_windows` (Iceberg sink, exactly once, from the committed topic),
+covered by erasure, masks and maintenance; verified locally (CI does not run
+Flink). MiniCluster unit tests are not done (the job is SQL, not Java).
+*Remaining in this phase:* the historical backfill; versioned models (none
+needed until a breaking change).
 
 ### Phase 5: Observability and reliability (2 weeks)
 

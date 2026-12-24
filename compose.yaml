@@ -39,6 +39,12 @@ x-flink: &flink
       taskmanager.memory.process.size: 1400m
       state.checkpoints.dir: file:///flink-checkpoints
       execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+      # The S3 checksum opt-out (docs/runbooks/storage.md). Not env.java.opts.all:
+      # the image keeps the JVM's --add-opens flags there, and the Iceberg sink
+      # fails its checkpoints without them.
+      env.java.opts.jobmanager: -Daws.requestChecksumCalculation=WHEN_REQUIRED -Daws.responseChecksumValidation=WHEN_REQUIRED
+      env.java.opts.taskmanager: -Daws.requestChecksumCalculation=WHEN_REQUIRED -Daws.responseChecksumValidation=WHEN_REQUIRED
+  env_file: .env.example  # the lake's catalog and S3 settings, for the Iceberg sink
   volumes: [flink-checkpoints:/flink-checkpoints]
   networks: [lake]
 
@@ -380,7 +386,12 @@ services:
         if /opt/flink/bin/flink list -r -m flink-jobmanager:8081 | grep -q trending-posts; then
           echo "trending-posts already running"
         else
-          grep -v '^[[:space:]]*--' /opt/flink/jobs/trending.sql > /tmp/trending.sql
+          # Comments stripped (the SQL client mis-parses them); the lake's
+          # endpoints and credentials filled in from the environment.
+          grep -v '^[[:space:]]*--' /opt/flink/jobs/trending.sql \
+            | sed -e "s|\$${ICEBERG_REST_URI}|$$ICEBERG_REST_URI|g" -e "s|\$${S3_ENDPOINT}|$$S3_ENDPOINT|g" \
+                  -e "s|\$${S3_ACCESS_KEY}|$$S3_ACCESS_KEY|g" -e "s|\$${S3_SECRET_KEY}|$$S3_SECRET_KEY|g" \
+            > /tmp/trending.sql
           /opt/flink/bin/sql-client.sh -f /tmp/trending.sql
         fi
     depends_on:

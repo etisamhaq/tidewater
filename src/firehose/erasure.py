@@ -110,6 +110,11 @@ LAYERS: list[tuple[str, str]] = [
     # silver after they were merged are deleted here.
     ("lake.gold.fct_posts", f"post_uri IN {_RECORD} OR author_did IN {_ACCOUNT}"),
     ("lake.gold.fct_engagement", f"engagement_uri IN {_RECORD} OR actor_did IN {_ACCOUNT}"),
+    # Flink's trending history (firehose.lake.TRENDING_TABLE).
+    (
+        "lake.gold.trending_windows",
+        f"post_uri IN {_RECORD} OR split_part(post_uri, '/', 3) IN {_ACCOUNT}",
+    ),
     # An erased account's status history; the next run records its final status.
     ("lake.gold.dim_account", f"did IN {_ACCOUNT}"),
 ]

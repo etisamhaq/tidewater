@@ -231,6 +231,47 @@ def ensure_query_log(cat: Catalog) -> None:
         pass
 
 
+TRENDING_TABLE = "gold.trending_windows"
+# Written by the Flink trending job (flink/jobs/trending.sql), exactly once:
+# the Iceberg sink commits on Flink checkpoints. Holds post URIs, so the
+# erasure job and the analyst masks cover it.
+TRENDING_SCHEMA = pa.schema(
+    [
+        pa.field("window_start", pa.timestamp("us", tz="UTC")),
+        pa.field("window_end", pa.timestamp("us", tz="UTC")),
+        pa.field("rank", pa.int64()),
+        pa.field("post_uri", pa.string()),
+        pa.field("likes", pa.int64()),
+        pa.field("reposts", pa.int64()),
+        pa.field("score", pa.int64()),
+    ]
+)
+
+
+def ensure_trending(cat: Catalog) -> None:
+    """History of the trending windows, partitioned by day."""
+    cat.create_namespace_if_not_exists("gold")
+    schema = _assign_ids(TRENDING_SCHEMA)
+    spec = PartitionSpec(
+        PartitionField(
+            source_id=schema.find_field("window_start").field_id,
+            field_id=1000,
+            transform=DayTransform(),
+            name="window_day",
+        )
+    )
+    try:
+        cat.create_table(
+            TRENDING_TABLE,
+            schema=schema,
+            partition_spec=spec,
+            properties={"format-version": "2", "write.delete.mode": "merge-on-read"},
+        )
+        log.info("created %s", TRENDING_TABLE)
+    except TableAlreadyExistsError:
+        pass
+
+
 PSEUDONYM_KEY_TABLE = "governance.pseudonym_key"
 
 

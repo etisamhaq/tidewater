@@ -74,6 +74,7 @@ ANALYST_TABLES = {
         [pseudonym(c) for c in ("engagement_uri", "actor_did", "subject_uri", "subject_did")],
     ),
     ("gold", "dim_account"): ("did", [pseudonym("did"), pseudonym("account_version_id")]),
+    ("gold", "trending_windows"): (None, [pseudonym("post_uri")]),
     ("silver", "posts"): (
         "did",
         [null("text"), null("cid")]

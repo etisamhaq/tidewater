@@ -5,8 +5,12 @@
 -- every minute, top 10 per window, on EVENT time (Jetstreams time_us), so a
 -- replay or a slow consumer produces the same windows as live processing.
 --
--- Output: Kafka topic trending.posts, written exactly once (transactional
--- producer committed on Flink checkpoints, read with isolation.level=read_committed).
+-- Output, both exactly once and committed on the same Flink checkpoints:
+-- * Kafka topic trending.posts (transactional producer, read with
+--   isolation.level=read_committed): the live feed;
+-- * Iceberg table lake.gold.trending_windows: queryable history (created by
+--   firehose init; erasure and the analyst masks cover it).
+-- ${...} placeholders are filled in by flink-submit from the environment.
 
 SET 'pipeline.name' = 'trending-posts';
 SET 'execution.checkpointing.interval' = '30s';
@@ -49,8 +53,46 @@ CREATE TABLE trending_posts (
     'format' = 'json'
 );
 
+CREATE CATALOG lake WITH (
+    'type' = 'iceberg',
+    'catalog-type' = 'rest',
+    'uri' = '${ICEBERG_REST_URI}',
+    'io-impl' = 'org.apache.iceberg.aws.s3.S3FileIO',
+    's3.endpoint' = '${S3_ENDPOINT}',
+    's3.path-style-access' = 'true',
+    's3.access-key-id' = '${S3_ACCESS_KEY}',
+    's3.secret-access-key' = '${S3_SECRET_KEY}',
+    'client.region' = 'us-east-1'
+);
+
 -- Engagement events are a WITH clause below. A TEMPORARY VIEW here hits a Flink
 -- SQL client planner bug (relational expression from a different planner).
+
+-- The history: what was published to trending.posts (committed transactions
+-- only), copied into Iceberg. Reading the topic back, rather than computing the
+-- windows twice, keeps the table equal to the feed.
+CREATE TABLE trending_feed (
+    window_start TIMESTAMP(3),
+    window_end   TIMESTAMP(3),
+    `rank`       BIGINT,
+    post_uri     STRING,
+    likes        BIGINT,
+    reposts      BIGINT,
+    score        BIGINT
+) WITH (
+    'connector' = 'kafka',
+    'topic' = 'trending.posts',
+    'properties.bootstrap.servers' = 'kafka:9092',
+    'properties.group.id' = 'flink-trending-history',
+    'properties.isolation.level' = 'read_committed',
+    'scan.startup.mode' = 'group-offsets',
+    'properties.auto.offset.reset' = 'earliest',
+    'format' = 'json'
+);
+
+-- One job, both sinks committed on the same checkpoints.
+EXECUTE STATEMENT SET
+BEGIN
 
 INSERT INTO trending_posts
 WITH engagement AS (
@@ -78,3 +120,10 @@ FROM (
     )
 )
 WHERE rn <= 10;
+
+INSERT INTO lake.gold.trending_windows
+SELECT CAST(window_start AS TIMESTAMP_LTZ(6)), CAST(window_end AS TIMESTAMP_LTZ(6)),
+       `rank`, post_uri, likes, reposts, score
+FROM trending_feed;
+
+END;
