@@ -83,9 +83,12 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with: { version: "0.7.13", enable-cache: true }
       - run: uv sync --frozen --group dev --group orchestration
-      - name: Start storage, catalog, Kafka, Trino
-        run: docker compose up -d --wait s3 catalog kafka trino
+      - name: Start storage, catalog, Kafka
+        run: docker compose up -d --wait s3 catalog kafka
+      # Before Trino: its audit listener needs the trino.query-completed topic.
       - run: uv run firehose init
+      - name: Start Trino
+        run: docker compose up -d --wait --no-deps trino
       - run: uv run pytest -m integration -q
       - name: dbt build (models + data tests)
         working-directory: dbt

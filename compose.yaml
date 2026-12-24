@@ -174,7 +174,10 @@ services:
       - ./infra/trino/etc/group-provider.properties:/etc/trino/group-provider.properties:ro
       - ./infra/trino/etc/groups.txt:/etc/trino/groups.txt:ro
     ports: ["127.0.0.1:8080:8080"]
-    depends_on: [catalog]
+    depends_on:
+      catalog: { condition: service_started }
+      # init creates trino.query-completed, which the audit listener needs.
+      init: { condition: service_completed_successfully }
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
       interval: 10s
