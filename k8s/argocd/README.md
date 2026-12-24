@@ -28,5 +28,9 @@ From then on:
 healthily (Argo CD's sync and health status), so a release that broke dev
 never reaches staging.
 
-Later phases add platform apps here (kube-prometheus-stack, External Secrets,
-Loki) as further Applications under `apps/<env>/`.
+Each environment also runs `monitoring-<env>` (kube-prometheus-stack:
+Prometheus, Alertmanager, Grafana) and `loki-<env>`, from their Helm charts
+under the `platform` project. The pipeline's scrape targets and alert rules
+are in `k8s/monitoring`, generated from the same `infra/prometheus` files the
+Compose stack loads. Chart versions are pinned to a major version (`77.*`,
+`6.*`); pin exact versions before the first prod sync.

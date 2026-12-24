@@ -9,6 +9,7 @@ namespace: firehose
 resources:
   - ../base
   - ../platform/trino
+  - ../monitoring
   - serviceaccount.yaml
 images:
   - name: firehose-app
@@ -26,6 +27,8 @@ configMapGenerator:
       - S3_ENDPOINT=
       - S3_REGION=us-east-1
       - LAKE_BUCKET=REPLACE_WITH_terraform_output_lake_bucket
+      # kube-prometheus-stack's Alertmanager, for the Dagster run-failure sensor.
+      - ALERTMANAGER_URL=http://kube-prometheus-stack-alertmanager.monitoring:9093
   - name: trino-catalog
     behavior: replace
     files: [trino/lake.properties]

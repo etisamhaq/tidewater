@@ -1,0 +1,24 @@
+# Scrapes the pipeline pods. The job label is the pod's app label, so the
+# alert rules written for Compose (job="writer", "ingest", "lake") work here.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: firehose
+  labels: { release: kube-prometheus-stack }
+spec:
+  selector:
+    matchExpressions: [{ key: app, operator: In, values: [ingest, writer, lake-metrics] }]
+  podMetricsEndpoints:
+    - port: metrics
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_label_app]
+          regex: lake-metrics
+          replacement: lake
+          targetLabel: job
+        - sourceLabels: [__meta_kubernetes_pod_label_app]
+          regex: (ingest|writer)
+          targetLabel: job
+# Trino is scraped in Compose only for now: its /metrics endpoint needs a
+# user, and a ServiceMonitor cannot send Trino's X-Trino-User header. Once
+# Trino authenticates with JWTs (roadmap phase 3) it scrapes with a bearer
+# token (ServiceMonitor `authorization`).

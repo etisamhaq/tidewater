@@ -1,0 +1,43 @@
+# kube-prometheus-stack for every environment; per-environment overrides are
+# in apps/<env>/monitoring.yaml. Alert rules and scrape targets for the pipeline
+# come from k8s/monitoring (PrometheusRule, PodMonitor), generated from the
+# same files Compose uses.
+prometheus:
+  prometheusSpec:
+    retention: 31d          # the 30-day SLO windows need 30 days of data
+    ruleSelector: { matchLabels: { release: kube-prometheus-stack } }
+    podMonitorSelector: { matchLabels: { release: kube-prometheus-stack } }
+    serviceMonitorSelector: { matchLabels: { release: kube-prometheus-stack } }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: { requests: { storage: 20Gi } }
+alertmanager:
+  # Same routing as infra/alertmanager/alertmanager.yml. Receivers are added
+  # per environment (a Slack or PagerDuty secret via External Secrets, phase 3).
+  config:
+    route:
+      receiver: default
+      group_by: [alertname, job, slo]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+      routes:
+        - matchers: [severity="page"]
+          receiver: default
+          repeat_interval: 1h
+    receivers:
+      - name: default
+    inhibit_rules:
+      - source_matchers: [alertname="ServiceDown", job="writer"]
+        target_matchers: [alertname="WriterStalled"]
+      - source_matchers: [alertname="SLOBurnRate", window="1h"]
+        target_matchers: [alertname=~"SLOBurnRate|SLOBudgetBurning", window=~"6h|3d"]
+        equal: [slo]
+grafana:
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      url: http://loki-gateway.monitoring

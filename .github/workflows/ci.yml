@@ -38,7 +38,8 @@ jobs:
         run: python infra/grafana/build_dashboard.py && git diff --exit-code infra/grafana/dashboards
       - name: Alert rules pass their tests; Alertmanager config is valid
         run: |
-          uv run python infra/prometheus/build_slo_rules.py && git diff --exit-code infra/prometheus/slo_rules.yml
+          uv run python infra/prometheus/build_slo_rules.py && uv run python infra/prometheus/build_k8s_rules.py
+          git diff --exit-code infra/prometheus/slo_rules.yml k8s/monitoring/prometheus-rules.yaml
           docker run --rm -v "$PWD/infra/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.4.1 check config /etc/prometheus/prometheus.yml
           docker run --rm -v "$PWD/infra/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.4.1 test rules /p/alerts_test.yml /p/slo_rules_test.yml
           docker run --rm -v "$PWD/infra/alertmanager:/a:ro" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml

@@ -1,0 +1,50 @@
+# Prometheus, Alertmanager and Grafana for prod (kube-prometheus-stack), and Loki.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-prod
+  namespace: argocd
+spec:
+  project: platform
+  sources:
+    - repoURL: https://prometheus-community.github.io/helm-charts
+      chart: kube-prometheus-stack
+      targetRevision: "77.*"
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles: [$repo/k8s/argocd/values/kube-prometheus-stack.yaml]
+        valuesObject:
+          prometheus:
+            prometheusSpec:
+              retention: 31d
+              storageSpec:
+                volumeClaimTemplate:
+                  spec: { resources: { requests: { storage: 50Gi } } }
+    - repoURL: https://github.com/etisamhaq/tidewater.git
+      targetRevision: main
+      ref: repo
+  destination: { server: https://kubernetes.default.svc, namespace: monitoring }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki-prod
+  namespace: argocd
+spec:
+  project: platform
+  sources:
+    - repoURL: https://grafana.github.io/helm-charts
+      chart: loki
+      targetRevision: "6.*"
+      helm:
+        valueFiles: [$repo/k8s/argocd/values/loki.yaml]
+    - repoURL: https://github.com/etisamhaq/tidewater.git
+      targetRevision: main
+      ref: repo
+  destination: { server: https://kubernetes.default.svc, namespace: monitoring }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]
