@@ -62,7 +62,9 @@ def world():
     follow = syn.commit(20, author=author, collection="app.bsky.graph.follow", rkey=f"f{run}")
     follow["commit"]["record"]["subject"] = syn.did(hidden)
     gone = syn.account(30, author=hidden, active=False, status="deactivated")
-    events = [post, reply, *likes, repost, follow, gone]
+    # The author's account is active: visible to analysts in gold.dim_account.
+    here = syn.account(31, author=author, active=True, status="active")
+    events = [post, reply, *likes, repost, follow, gone, here]
     now = int(time.time() * 1e6)
     for i, ev in enumerate(events):
         ev["time_us"] = now + i
@@ -77,11 +79,12 @@ def world():
         lambda: _rows(
             pipeline,
             f"SELECT count(*) AS n FROM lake.bronze.events WHERE strpos(rev, '{run}') > 0 "
-            f"OR did = '{syn.did(hidden)}'",
+            f"OR did = '{syn.did(hidden)}' OR (kind = 'account' AND did = '{syn.did(author)}')",
         )[0]["n"]
         >= len(events),
     )
     dbt("run", "--select", "silver", "gold.post_engagement_7d", "fct_posts", "fct_engagement")
+    dbt("run", "--select", "dim_date")
     dbt("snapshot", "--select", "dim_account")
     key = _rows(pipeline, "SELECT key_hex FROM lake.governance.pseudonym_key")[0]["key_hex"]
     return {
