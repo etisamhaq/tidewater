@@ -44,6 +44,31 @@ needed: cooperative-sticky rebalancing with static membership, and overlapping
 the next batch's parsing with the current commit. At ~99× headroom on one
 writer, extra replicas are for availability, not throughput.
 
+### The fixes named above, measured (25 Dec 2026)
+
+Same benchmark, same machine, one writer, 894,280 recorded events, A/B on the
+same day (Superset and the monitoring stack running, hence lower than above):
+
+| Writer | Runs (events/s) | Kept |
+|---|---|---|
+| Unchanged | 28,637 · 27,312 | |
+| Iceberg commit on a background thread, overlapping the next batch's parsing | 28,619 · 27,262 | no |
+| Lag metric read from the fetch cache instead of a broker round trip | 26,901 · 26,827 | no |
+| Three writers, cooperative-sticky rebalancing (vs 27,580 eager) | 27,268 | no |
+
+None of them moves throughput, so none was kept: each adds concurrency or
+rebalance logic that the exactly-once argument then has to cover. A profile of
+one writer (224k events) shows why the first could not help: five Iceberg
+commits took 1.3 s in all; the time is in contract validation and row building
+(5.3 s, of which 1.7 s re-encoding each record to JSON) and in the Kafka
+consume loop. Kept: static membership (`WRITER_INSTANCE_ID`, the pod name on
+Kubernetes), so a crashed writer that restarts within the 10 s session timeout
+resumes without a group rebalance.
+
+CI now runs this benchmark on synthetic events after the integration tests and
+fails below 5,000 events/s for one writer (20x live) or if the table does not
+hold every event exactly once.
+
 ## Small files and compaction
 
 `scripts/bench_compaction.py`: 178,856 real events written with 2,000-row

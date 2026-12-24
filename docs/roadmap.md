@@ -549,6 +549,30 @@ other than the author has executed.
 **Exit:** 100× live sustained in staging for 1 hour with SLOs met; erasure run
 time independent of bronze size; cost per million events published.
 
+**Status (Dec 2026): started.**
+*Writer:* the two named fixes (overlapping parsing with the commit;
+cooperative-sticky rebalancing) were built and measured A/B, and moved nothing
+(about 28k events/s either way; a profile shows commits are 1.3 s of a run, so
+the loop is bound by parsing and the Kafka consume, not the commit). Neither
+was kept; static membership was ([benchmarks](benchmarks.md)).
+*Load regression in CI:* the writer benchmark runs on synthetic events after
+the integration tests, with a floor of 5,000 events/s (20× live) and an
+exactly-once check. *Targeted maintenance* was already in place: compaction is
+per partition, delete-bearing partitions first, untouched ones skipped.
+*Sort order on `did`:* not done; it only prunes when a partition spans many
+files or row groups, which no local table does, so the gain cannot be measured
+here and the cost (sorting inside the erasure-critical compaction) would be
+taken on faith.
+*Erasure pruning by day does not work as proposed (3.8).* Measured on 136,158
+local delete requests, by the creation time in each record key (a TID): 25%
+of deleted records were under an hour old, 59% under 30 days (bronze's
+retention), spread across all of those days. A 5-minute batch holds thousands
+of requests, so the union of their days covers every retained partition and
+day predicates prune nothing. Bounding erasure needs a different mechanism,
+which is an open decision.
+*Not yet:* 10× and 100× load in staging, and cost (budgets, tags, spot) need
+AWS.
+
 ### Timeline
 
 | Phase | Weeks | Depends on |
