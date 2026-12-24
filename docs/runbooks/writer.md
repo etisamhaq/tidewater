@@ -47,3 +47,25 @@ and recreated, truncated, or lost data.
    docker compose run --rm writer reset-offsets --yes
    docker compose start writer
    ```
+
+## Offset gap
+The writer refuses to start: `OffsetGapError: table needs offset N but Kafka
+starts at M`, or a running writer stops with `got offset X, expected Y`.
+Kafka expired or removed events that never reached bronze. Almost always the
+writer was down (or crash-looping) for longer than the raw topic's 23 h
+retention. Before this check existed, the consumer silently jumped over the hole.
+
+1. Find out how long the writer was down and why (`WriterDown`/`WriterStalled`
+   history, pod events). Fix that first.
+2. The missing events are gone from Kafka. Jetstream keeps about 36 h of history,
+   so if the outage started less than that ago, recover them: restart ingest with
+   `JETSTREAM_URL=...?cursor=<time_us of the outage start>`. Duplicates are fine,
+   silver removes them by `event_id`.
+3. Then point the table at what Kafka still has, as for an offset regression:
+   ```bash
+   docker compose stop writer
+   docker compose run --rm writer reset-offsets        # dry run: prints old -> new
+   docker compose run --rm writer reset-offsets --yes
+   docker compose start writer
+   ```
+4. Record the incident: the gap is real data loss for that window unless step 2 recovered it.

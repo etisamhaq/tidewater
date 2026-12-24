@@ -29,6 +29,9 @@ LAST_COMMIT = Gauge("firehose_writer_last_commit_timestamp", "Unix time of the l
 OFFSET_REGRESSIONS = Counter(
     "firehose_writer_offset_regressions_total", "Kafka offsets went backwards (writer stopped)"
 )
+OFFSET_GAPS = Counter(
+    "firehose_writer_offset_gaps_total", "Kafka expired events before bronze (writer stopped)"
+)
 CONSUMER_LAG = Gauge("firehose_writer_consumer_lag", "Messages not yet in bronze", ["partition"])
 
 # lake (exported by `firehose lake-metrics`, computed from Trino)
