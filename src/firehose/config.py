@@ -46,6 +46,10 @@ class Settings:
     trino_host: str = field(default_factory=lambda: _env("TRINO_HOST", "localhost"))
     trino_port: int = field(default_factory=lambda: int(_env("TRINO_PORT", "8080")))
     trino_user: str = field(default_factory=lambda: _env("TRINO_USER", "pipeline"))
+    # Deployed Trino authenticates: a JWT (on EKS, the pod's projected service
+    # account token) over TLS, verified against this CA bundle. Unset locally.
+    trino_jwt_file: str = field(default_factory=lambda: _env("TRINO_JWT_FILE", ""))
+    trino_ca_file: str = field(default_factory=lambda: _env("TRINO_CA_FILE", ""))
     # Observability
     metrics_port: int = field(default_factory=lambda: int(_env("METRICS_PORT", "9100")))
 

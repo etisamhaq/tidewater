@@ -13,9 +13,8 @@ from __future__ import annotations
 import logging
 from datetime import date
 
-import trino
-
 from firehose.config import Settings
+from firehose.erasure import connect
 
 log = logging.getLogger(__name__)
 
@@ -31,9 +30,7 @@ def _rows(conn, sql: str) -> list[tuple]:
 
 
 def reconcile_day(s: Settings, day: date) -> dict:
-    conn = trino.dbapi.connect(
-        host=s.trino_host, port=s.trino_port, user=s.trino_user, catalog="lake"
-    )
+    conn = connect(s)
     spark_rows = _rows(
         conn,
         f"""SELECT collection, operation, events, distinct_actors, source_snapshot_id
