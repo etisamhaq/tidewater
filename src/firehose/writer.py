@@ -90,9 +90,13 @@ class LakeWriter:
         self._stop = False
         self._fatal: Exception | None = None
         self._lag_checked = 0.0
+        # Static membership: a writer restarted under the same id within the
+        # session timeout gets its partitions back without a group rebalance.
+        static = {"group.instance.id": s.writer_instance_id} if s.writer_instance_id else {}
         self.consumer = Consumer(
             {
                 **s.kafka_client,
+                **static,
                 "group.id": s.writer_group,
                 "enable.auto.commit": False,
                 # Only used for partitions the table has never seen. A stored
