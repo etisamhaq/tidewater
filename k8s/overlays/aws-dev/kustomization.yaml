@@ -9,10 +9,10 @@ resources:
 images:
   - name: firehose-app
     newName: ghcr.io/etisamhaq/tidewater/runtime
-    newTag: 22c451edc05639c1d57bc318be7db2dfad3a15eb
+    newTag: 5b0be2311d49c61f62bcc09629a701dbdb43b8c3
   - name: firehose-orchestration
     newName: ghcr.io/etisamhaq/tidewater/orchestration
-    newTag: 22c451edc05639c1d57bc318be7db2dfad3a15eb
+    newTag: 5b0be2311d49c61f62bcc09629a701dbdb43b8c3
 configMapGenerator:
   - name: firehose-config
     behavior: merge
