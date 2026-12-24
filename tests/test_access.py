@@ -56,10 +56,13 @@ def world():
     ]
     for lk in likes:
         lk["commit"]["record"]["subject"] = {"uri": post_uri, "cid": "x"}
+    # A repost, so every masked table has a row to check even on an empty lake.
+    repost = syn.commit(15, author=fans[0], collection="app.bsky.feed.repost", rkey=f"r{run}")
+    repost["commit"]["record"]["subject"] = {"uri": post_uri, "cid": "x"}
     follow = syn.commit(20, author=author, collection="app.bsky.graph.follow", rkey=f"f{run}")
     follow["commit"]["record"]["subject"] = syn.did(hidden)
     gone = syn.account(30, author=hidden, active=False, status="deactivated")
-    events = [post, reply, *likes, follow, gone]
+    events = [post, reply, *likes, repost, follow, gone]
     now = int(time.time() * 1e6)
     for i, ev in enumerate(events):
         ev["time_us"] = now + i
