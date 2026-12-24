@@ -33,7 +33,9 @@ TABLES = [
     "lake.gold.activity_hourly",
     "lake.gold.collections_seen",
     "lake.gold.post_engagement_7d",
+    "lake.gold.daily_rollup",
     "lake.governance.erasure_requests",
+    "lake.governance.erasure_runs",
 ]
 
 

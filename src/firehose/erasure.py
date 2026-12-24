@@ -160,6 +160,9 @@ def run(s: Settings) -> RunResult:
             log.info("erased %d rows from %s", n, table)
         rows_deleted += n
     applied = execute(conn, MARK_APPLIED)[0][0]
+    # The staged batch holds identifiers of deleted records; dropping it (Trino
+    # deletes the files) keeps no history of it. CREATE OR REPLACE alone would.
+    execute(conn, "DROP TABLE IF EXISTS lake.governance._erasure_batch")
     secs = time.monotonic() - t0
     execute(
         conn,
