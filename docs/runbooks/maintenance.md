@@ -1,6 +1,6 @@
 # Runbook: maintenance
 
-The hourly `maintenance_job` applies bronze retention (30 days), then for each
+The hourly `maintenance_job` applies retention to the event logs (`bronze.events`, `silver.events`: 30 days), then for each
 table runs `OPTIMIZE`, `expire_snapshots` and `remove_orphan_files` (1 h minimum
 retention in production).
 

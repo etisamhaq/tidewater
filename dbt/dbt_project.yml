@@ -12,6 +12,11 @@ vars:
   # commit out of order, so a strict ">" watermark would skip rows. Merges are
   # keyed, so re-reading is idempotent. See docs/adr/0004-incremental-models.md.
   lookback_minutes: 15
+  # Days of history kept in bronze.events and silver.events (the event logs).
+  # Enforced by firehose.maintenance (RETENTION_DAYS); tests that compare the
+  # two logs only look inside this window. tests/test_retention.py keeps the
+  # two values equal.
+  event_log_retention_days: 30
 
 models:
   firehose:

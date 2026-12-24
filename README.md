@@ -137,7 +137,7 @@ with where to find each one. A study list as much as a description.
 | Columnar storage | Data stored by column, compressed: fast scans of a few columns | Parquet + zstd |
 | Small-files problem and compaction | Many tiny files slow queries; merging them fixes it | Maintenance `OPTIMIZE`, [benchmarks](docs/benchmarks.md) |
 | Snapshot expiry and orphan files | Old versions and unreferenced files must be cleaned up | Maintenance job |
-| Retention policies | Data kept only as long as needed | Kafka 23 h, bronze 30 days |
+| Retention policies | Data kept only as long as needed | Kafka 23 h, bronze and silver.events 30 days |
 
 ### Processing
 

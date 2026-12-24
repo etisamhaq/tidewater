@@ -17,7 +17,10 @@ from firehose.erasure import _table_exists, connect, execute
 
 log = logging.getLogger(__name__)
 
-BRONZE_RETENTION_DAYS = 30
+# History kept in the two event logs. Must equal the dbt var
+# event_log_retention_days (tests/test_retention.py checks it).
+RETENTION_DAYS = 30
+EVENT_LOGS = ["lake.bronze.events", "lake.silver.events"]
 
 TABLES = [
     "lake.bronze.events",
@@ -50,13 +53,15 @@ def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) 
     conn = connect(s)
     report = {}
     # Retention first so compaction does not rewrite data about to be dropped.
-    # Whole-partition delete: Trino drops the files from metadata, no rewrite.
-    if _table_exists(conn, "lake.bronze.events"):
-        execute(
-            conn,
-            "DELETE FROM lake.bronze.events WHERE event_ts < "
-            f"date_trunc('day', current_timestamp - INTERVAL '{BRONZE_RETENTION_DAYS}' DAY)",
-        )
+    # Both logs are partitioned by day(event_ts), so this is a whole-partition
+    # delete: Trino drops the files from metadata, no rewrite.
+    for log_table in EVENT_LOGS:
+        if _table_exists(conn, log_table):
+            execute(
+                conn,
+                f"DELETE FROM {log_table} WHERE event_ts < "
+                f"date_trunc('day', current_timestamp - INTERVAL '{RETENTION_DAYS}' DAY)",
+            )
     for table in tables or TABLES:
         if not _table_exists(conn, table):
             continue
