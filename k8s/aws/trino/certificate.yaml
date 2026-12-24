@@ -1,0 +1,15 @@
+# Trino's TLS certificate, from the cluster CA (cert-manager, apps/<env>/
+# cert-manager.yaml). Clients in the cluster trust that CA via the ca.crt in
+# this secret (TRINO_CA_FILE); people reach Trino through an ingress with a
+# public certificate.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: trino-tls
+spec:
+  secretName: trino-tls
+  dnsNames: [trino, trino.firehose, trino.firehose.svc, trino.firehose.svc.cluster.local]
+  issuerRef: { kind: ClusterIssuer, name: cluster-ca }
+  duration: 2160h
+  renewBefore: 360h
+  additionalOutputFormats: [{ type: CombinedPEM }]

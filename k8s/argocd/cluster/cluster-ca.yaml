@@ -1,0 +1,29 @@
+# A private CA for in-cluster TLS (Trino's certificate): a self-signed root
+# issues the CA, the CA issues service certificates. Clients trust the CA via
+# the ca.crt cert-manager puts in each certificate's secret.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-root
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: cluster-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: firehose-cluster-ca
+  secretName: cluster-ca
+  duration: 87600h
+  privateKey: { algorithm: ECDSA, size: 256 }
+  issuerRef: { kind: ClusterIssuer, name: selfsigned-root }
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: cluster-ca
+spec:
+  ca: { secretName: cluster-ca }

@@ -39,7 +39,7 @@ def resume_time_us(s: Settings) -> int | None:
     """Newest Jetstream `time_us` stored in the raw topic, or None if empty."""
     c = Consumer(
         {
-            "bootstrap.servers": s.kafka_bootstrap,
+            **s.kafka_client,
             "group.id": "ingest-resume",
             "enable.auto.commit": False,
         }
@@ -80,7 +80,7 @@ class Ingest:
         self.last_seq: int | None = None
         self.producer = Producer(
             {
-                "bootstrap.servers": s.kafka_bootstrap,
+                **s.kafka_client,
                 "enable.idempotence": True,  # no broker-side duplicates on retry
                 "acks": "all",
                 "linger.ms": 50,

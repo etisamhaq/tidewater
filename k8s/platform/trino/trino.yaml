@@ -48,6 +48,7 @@ spec:
             - { name: etc, mountPath: /etc/trino/resource-groups.properties, subPath: resource-groups.properties }
             - { name: etc, mountPath: /etc/trino/resource-groups.json, subPath: resource-groups.json }
             - { name: etc, mountPath: /etc/trino/event-listener.properties, subPath: event-listener.properties }
+            - { name: etc, mountPath: /etc/trino/kafka-client.properties, subPath: kafka-client.properties }
             - { name: etc, mountPath: /etc/trino/group-provider.properties, subPath: group-provider.properties }
             - { name: etc, mountPath: /etc/trino/groups.txt, subPath: groups.txt }
             - { name: catalog, mountPath: /etc/trino/catalog }

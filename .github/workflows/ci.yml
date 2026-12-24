@@ -49,9 +49,12 @@ jobs:
         run: python infra/trino/build_rules.py && git diff --exit-code infra/trino/etc/rules.json k8s/platform/trino/rules.json
       - name: Trino settings are the same in Compose and Kubernetes
         run: |
-          for f in config.properties access-control.properties resource-groups.properties resource-groups.json event-listener.properties group-provider.properties; do
+          for f in config.properties access-control.properties resource-groups.properties resource-groups.json event-listener.properties group-provider.properties groups.txt kafka-client.properties; do
             cmp "infra/trino/etc/$f" "k8s/platform/trino/$f"
           done
+          # The AWS config is the shared one plus authentication settings.
+          base=k8s/platform/trino/config.properties
+          head -c "$(wc -c < "$base")" k8s/aws/trino/config.properties | cmp - "$base"
 
   security:
     # Gates that fail the PR: a committed secret, or a dependency with a known
@@ -215,7 +218,7 @@ jobs:
           for overlay in k8s/overlays/*; do
             kubectl kustomize "$overlay" | ./kubeconform -strict -summary -ignore-missing-schemas
           done
-          ./kubeconform -strict -summary -ignore-missing-schemas k8s/argocd/project.yaml k8s/argocd/root-*.yaml k8s/argocd/apps
+          ./kubeconform -strict -summary -ignore-missing-schemas k8s/argocd/project.yaml k8s/argocd/root-*.yaml k8s/argocd/apps k8s/argocd/cluster/cluster-ca.yaml k8s/argocd/cluster/secret-store.yaml
       - uses: hashicorp/setup-terraform@v3
         with: { terraform_version: "1.10.5" }
       - name: Terraform format and validate (every environment)

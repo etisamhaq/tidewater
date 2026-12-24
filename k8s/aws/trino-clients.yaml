@@ -1,0 +1,66 @@
+# Workloads that query Trino authenticate with their own service account's
+# projected token (audience "trino", rotated hourly by the kubelet) and trust
+# the cluster CA. Trino maps the token's subject to a Trino user
+# (trino/user-mapping.json): dagster -> pipeline, lake-metrics -> monitoring.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dagster-daemon
+spec:
+  template:
+    spec:
+      serviceAccountName: dagster
+      containers:
+        - name: daemon
+          volumeMounts:
+            - { name: trino-token, mountPath: /var/run/secrets/trino, readOnly: true }
+            - { name: trino-ca, mountPath: /etc/trino-ca, readOnly: true }
+      volumes:
+        - name: trino-token
+          projected:
+            sources:
+              - serviceAccountToken: { audience: trino, expirationSeconds: 3600, path: token }
+        - name: trino-ca
+          secret: { secretName: trino-tls, items: [{ key: ca.crt, path: ca.crt }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dagster-webserver
+spec:
+  template:
+    spec:
+      serviceAccountName: dagster
+      containers:
+        - name: webserver
+          volumeMounts:
+            - { name: trino-token, mountPath: /var/run/secrets/trino, readOnly: true }
+            - { name: trino-ca, mountPath: /etc/trino-ca, readOnly: true }
+      volumes:
+        - name: trino-token
+          projected:
+            sources:
+              - serviceAccountToken: { audience: trino, expirationSeconds: 3600, path: token }
+        - name: trino-ca
+          secret: { secretName: trino-tls, items: [{ key: ca.crt, path: ca.crt }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: lake-metrics
+spec:
+  template:
+    spec:
+      serviceAccountName: lake-metrics
+      containers:
+        - name: lake-metrics
+          volumeMounts:
+            - { name: trino-token, mountPath: /var/run/secrets/trino, readOnly: true }
+            - { name: trino-ca, mountPath: /etc/trino-ca, readOnly: true }
+      volumes:
+        - name: trino-token
+          projected:
+            sources:
+              - serviceAccountToken: { audience: trino, expirationSeconds: 3600, path: token }
+        - name: trino-ca
+          secret: { secretName: trino-tls, items: [{ key: ca.crt, path: ca.crt }] }

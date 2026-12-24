@@ -138,7 +138,7 @@ def bronze_fresh_and_caught_up() -> AssetCheckResult:
     )[0][0]
     table = catalog(s).load_table(s.bronze_table)
     stored = committed_offsets(table, s.raw_topic)
-    c = Consumer({"bootstrap.servers": s.kafka_bootstrap, "group.id": "dagster-check"})
+    c = Consumer({**s.kafka_client, "group.id": "dagster-check"})
     try:
         lag = sum(
             c.get_watermark_offsets(TopicPartition(s.raw_topic, p), timeout=10)[1] - o

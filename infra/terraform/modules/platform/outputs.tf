@@ -1,4 +1,9 @@
 output "lake_bucket" { value = aws_s3_bucket.lake.bucket }
-output "msk_bootstrap" { value = aws_msk_cluster.this.bootstrap_brokers }
+output "msk_bootstrap" { value = aws_msk_cluster.this.bootstrap_brokers_tls }
 output "pipeline_role_arn" { value = module.pipeline_irsa.iam_role_arn }
 output "cluster_name" { value = module.eks.cluster_name }
+output "trino_role_arn" { value = module.trino_irsa.iam_role_arn }
+output "external_secrets_role_arn" { value = module.external_secrets_irsa.iam_role_arn }
+output "oidc_issuer" { value = module.eks.cluster_oidc_issuer_url }
+output "trino_auth_secret" { value = aws_secretsmanager_secret.trino_auth.name }
+output "pseudonym_key_secret" { value = aws_secretsmanager_secret.pseudonym_key.name }

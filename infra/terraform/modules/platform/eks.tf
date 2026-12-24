@@ -59,6 +59,10 @@ resource "aws_iam_policy" "pipeline" {
   policy      = data.aws_iam_policy_document.pipeline.json
 }
 
+# One role per workload that touches S3 and Glue, so CloudTrail says which one
+# did what. The writer, audit and init jobs (service account `firehose`) write
+# Iceberg directly; Trino executes every SQL write. Ingest, Dagster and
+# lake-metrics reach the lake only through Trino and get no AWS role at all.
 module "pipeline_irsa" {
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
   version = "~> 5.48"
@@ -69,6 +73,20 @@ module "pipeline_irsa" {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
       namespace_service_accounts = ["firehose:firehose"]
+    }
+  }
+}
+
+module "trino_irsa" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.48"
+
+  role_name_prefix = "${var.name}-trino-"
+  role_policy_arns = { lake = aws_iam_policy.pipeline.arn }
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["firehose:trino"]
     }
   }
 }

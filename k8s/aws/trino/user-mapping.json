@@ -1,0 +1,10 @@
+{
+  "rules": [
+    { "pattern": "system:serviceaccount:firehose:dagster", "user": "pipeline" },
+    { "pattern": "system:serviceaccount:firehose:lake-metrics", "user": "monitoring" },
+    { "pattern": "system:serviceaccount:monitoring:kube-prometheus-stack-prometheus", "user": "monitoring" },
+    { "pattern": "system:serviceaccount:superset:superset", "user": "superset" },
+    { "pattern": "system:serviceaccount:.*", "allow": false },
+    { "pattern": "(.*)" }
+  ]
+}

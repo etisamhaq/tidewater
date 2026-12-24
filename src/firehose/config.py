@@ -42,6 +42,10 @@ class Settings:
     batch_max_seconds: float = field(
         default_factory=lambda: float(_env("WRITER_BATCH_SECONDS", "60"))
     )
+    # PLAINTEXT locally; SSL on MSK, which requires TLS from clients.
+    kafka_security_protocol: str = field(
+        default_factory=lambda: _env("KAFKA_SECURITY_PROTOCOL", "PLAINTEXT")
+    )
     # Trino
     trino_host: str = field(default_factory=lambda: _env("TRINO_HOST", "localhost"))
     trino_port: int = field(default_factory=lambda: int(_env("TRINO_PORT", "8080")))
@@ -52,6 +56,14 @@ class Settings:
     trino_ca_file: str = field(default_factory=lambda: _env("TRINO_CA_FILE", ""))
     # Observability
     metrics_port: int = field(default_factory=lambda: int(_env("METRICS_PORT", "9100")))
+
+    @property
+    def kafka_client(self) -> dict[str, str]:
+        """Connection settings shared by every Kafka client."""
+        return {
+            "bootstrap.servers": self.kafka_bootstrap,
+            "security.protocol": self.kafka_security_protocol,
+        }
 
 
 def get_settings() -> Settings:

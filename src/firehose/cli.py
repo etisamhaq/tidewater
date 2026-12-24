@@ -54,7 +54,7 @@ def cmd_init(args) -> None:
 
     s = get_settings()
     ensure_bucket(s)
-    admin = AdminClient({"bootstrap.servers": s.kafka_bootstrap})
+    admin = AdminClient(s.kafka_client)
     existing = set(admin.list_topics(timeout=10).topics)
     wanted = [
         NewTopic(
@@ -137,7 +137,7 @@ def cmd_trending(args) -> None:
     s = get_settings()
     c = Consumer(
         {
-            "bootstrap.servers": s.kafka_bootstrap,
+            **s.kafka_client,
             "group.id": "trending-cli",
             "enable.auto.commit": False,
             "isolation.level": "read_committed",
@@ -177,7 +177,7 @@ def cmd_reset_offsets(args) -> None:
     s = get_settings()
     table = catalog(s).load_table(s.bronze_table)
     old = committed_offsets(table, s.raw_topic)
-    c = Consumer({"bootstrap.servers": s.kafka_bootstrap, "group.id": "reset-offsets"})
+    c = Consumer({**s.kafka_client, "group.id": "reset-offsets"})
     parts = c.list_topics(s.raw_topic, timeout=10).topics[s.raw_topic].partitions
     new = {p: c.get_watermark_offsets(TopicPartition(s.raw_topic, p), timeout=10)[0] for p in parts}
     c.close()
@@ -237,7 +237,7 @@ def cmd_loadgen(args) -> None:
     s = get_settings()
     p = Producer(
         {
-            "bootstrap.servers": s.kafka_bootstrap,
+            **s.kafka_client,
             "linger.ms": 50,
             "compression.type": "zstd",
             "enable.idempotence": True,

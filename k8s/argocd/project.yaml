@@ -30,8 +30,12 @@ spec:
     - https://github.com/etisamhaq/tidewater.git
     - https://prometheus-community.github.io/helm-charts
     - https://grafana.github.io/helm-charts
+    - https://charts.jetstack.io
+    - https://charts.external-secrets.io
   destinations:
     - { server: https://kubernetes.default.svc, namespace: monitoring }
     - { server: https://kubernetes.default.svc, namespace: kube-system }
+    - { server: https://kubernetes.default.svc, namespace: cert-manager }
+    - { server: https://kubernetes.default.svc, namespace: external-secrets }
   clusterResourceWhitelist:
     - { group: "*", kind: "*" }

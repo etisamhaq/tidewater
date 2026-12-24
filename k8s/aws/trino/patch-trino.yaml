@@ -1,0 +1,37 @@
+# Trino on AWS: HTTPS on 8443 with the cert-manager certificate, OIDC client
+# and shared secret from AWS Secrets Manager (External Secrets), EKS OIDC
+# settings for verifying workload tokens.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trino
+spec:
+  template:
+    spec:
+      serviceAccountName: trino
+      containers:
+        - name: trino
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: https, containerPort: 8443 }
+          envFrom:
+            - secretRef: { name: trino-auth }
+          env:
+            - name: EKS_OIDC_ISSUER
+              valueFrom: { configMapKeyRef: { name: firehose-config, key: EKS_OIDC_ISSUER } }
+            - name: EKS_OIDC_JWKS_URL
+              valueFrom: { configMapKeyRef: { name: firehose-config, key: EKS_OIDC_JWKS_URL } }
+          volumeMounts:
+            - { name: etc, mountPath: /etc/trino/user-mapping.json, subPath: user-mapping.json }
+            - { name: tls, mountPath: /etc/trino/tls, readOnly: true }
+      volumes:
+        - { name: tls, secret: { secretName: trino-tls } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trino
+spec:
+  ports:
+    - $patch: replace
+    - { name: https, port: 8443, targetPort: https }

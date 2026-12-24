@@ -98,7 +98,7 @@ def run(s: Settings, *, batch_seconds: float = 10.0, max_rows: int = 5000) -> No
     table = catalog(s).load_table(QUERY_LOG_TABLE)
     consumer = Consumer(
         {
-            "bootstrap.servers": s.kafka_bootstrap,
+            **s.kafka_client,
             "group.id": "firehose-audit",
             "enable.auto.commit": False,
             "auto.offset.reset": "earliest",

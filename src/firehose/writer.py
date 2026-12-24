@@ -92,7 +92,7 @@ class LakeWriter:
         self._lag_checked = 0.0
         self.consumer = Consumer(
             {
-                "bootstrap.servers": s.kafka_bootstrap,
+                **s.kafka_client,
                 "group.id": s.writer_group,
                 "enable.auto.commit": False,
                 # Only used for partitions the table has never seen. A stored
@@ -106,9 +106,7 @@ class LakeWriter:
                 "fetch.max.bytes": 64 * 1024 * 1024,
             }
         )
-        self.dlq = Producer(
-            {"bootstrap.servers": s.kafka_bootstrap, "enable.idempotence": True, "acks": "all"}
-        )
+        self.dlq = Producer({**s.kafka_client, "enable.idempotence": True, "acks": "all"})
 
     # -- rebalancing -------------------------------------------------------
     def _on_assign(self, consumer: Consumer, partitions: list[TopicPartition]) -> None:
