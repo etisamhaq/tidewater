@@ -435,6 +435,13 @@ Dagster and Argo CD (configuration at deployment, phase 2).
 accounts) completes with reconciliation and erasure tests passing; gold has a
 documented star schema with contracts.
 
+**Status (Dec 2026), in progress.** *Orchestration consolidated (D1, ADR 0010):*
+Airflow, the standalone Spark cluster and the Airflow metadata database are
+gone. The exact rollup is the partitioned Dagster asset `gold/daily_rollup`
+(00:30 UTC, partition backfills), with Trino reconciliation as its asset check;
+Spark runs in local mode through Dagster Pipes, as a pod from its own image on
+Kubernetes. An integration test runs the job and reconciles it in CI.
+
 ### Phase 5: Observability and reliability (2 weeks)
 
 - kube-prometheus-stack with exporters/ServiceMonitors for Kafka (MSK open

@@ -17,7 +17,7 @@ the guarantees, and the tests that try to break them:
 | A stale second writer cannot duplicate data | [`test_zombie_writer_is_fenced`](tests/test_exactly_once.py): two writers read the same partitions; fencing fires (asserted) and the table is still exact |
 | A deleted post stops being readable, then stops existing | [`test_erasure`](tests/test_erasure.py): canary post and account go through the real pipeline; after erasure no query returns them **but the bytes are still on storage**; after maintenance no Parquet file in the bucket contains them (every file decoded) |
 | Silver matches bronze, and holds nothing erased | dbt tests [`bronze_reconciles_with_silver`](dbt/tests/bronze_reconciles_with_silver.sql), [`no_erased_records_in_silver`](dbt/tests/no_erased_records_in_silver.sql), run on every transform as Dagster asset checks |
-| Spark's daily batch agrees with an independent engine | [`reconcile_with_trino`](airflow/dags/daily_batch.py): Trino recomputes every group Spark wrote, at the same Iceberg snapshot; first live day: 376 groups, 0 mismatches |
+| Spark's daily batch agrees with an independent engine | [`reconciles_with_trino`](orchestration/firehose_orchestration/definitions.py): Trino recomputes every group Spark wrote, at the same Iceberg snapshot; first live day: 376 groups, 0 mismatches |
 | Real-time output survives a crash exactly once | Flink TaskManager killed and down for an hour: 69 consecutive committed windows afterwards, 0 duplicates, 0 gaps ([ADR 0009](docs/adr/0009-flink-trending.md)) |
 | A truncated or recreated topic cannot silently rewrite history | The writer stops with `OffsetRegressionError` (found on the live stack, [runbook](docs/runbooks/writer.md#offset-regression)) |
 
@@ -38,7 +38,7 @@ flowchart LR
     E --> G[dbt gold<br/>aggregates]
   end
   M[maintenance hourly<br/>OPTIMIZE, expire, orphans] -.-> B & S & G
-  subgraph Airflow daily
+  subgraph Dagster daily partitions
     S --> X[PySpark rollup<br/>exact counts, pinned snapshot]
     X --> R[Trino reconciliation]
   end
@@ -54,7 +54,7 @@ flowchart LR
 | Catalog / storage | Iceberg REST on Postgres + SeaweedFS locally; Glue + S3 on AWS |
 | Query engine | Trino 476 (distributed SQL, `MERGE`, `DELETE`, `OPTIMIZE`) |
 | Transform | dbt (incremental keyed merges), Dagster software-defined assets |
-| Batch | PySpark 3.5 on a Spark standalone cluster, orchestrated by Airflow 2.10 |
+| Batch | PySpark 3.5 in local mode, launched by Dagster Pipes (a pod per run on Kubernetes) |
 | Real-time | Flink 1.20 SQL: event-time sliding windows, Top-N, transactional Kafka sink |
 | Quality | Pydantic envelope contract + DLQ, 32 dbt tests, Dagster asset checks |
 | Governance | Trino file-based access control, column masks, erasure with audit table |
@@ -62,7 +62,7 @@ flowchart LR
 | Delivery | Docker (multi-target), GitHub Actions, Kustomize (kind + AWS overlays), Terraform (VPC, EKS, MSK, S3, Glue, IRSA) |
 
 Design and trade-offs: [docs/design.md](docs/design.md) and nine
-[ADRs](docs/adr/). Why both Airflow and Dagster: [ADR 0008](docs/adr/0008-airflow-and-spark.md). Why there is no Flink or Spark: [ADR 0006](docs/adr/0006-processing-engines.md).
+[ADRs](docs/adr/). Why one orchestrator: [ADR 0010](docs/adr/0010-one-orchestrator.md). Why there is no Flink or Spark: [ADR 0006](docs/adr/0006-processing-engines.md).
 
 ## Results
 
@@ -155,16 +155,16 @@ with where to find each one. A study list as much as a description.
 | Stateful processing and checkpoints | A stream job keeps state and snapshots it so it can recover | Flink checkpoints |
 | Transactional sink (two-phase commit) | Output becomes visible only when the checkpoint completes | Flink Kafka sink, `read_committed` |
 | Approximate vs exact counting | HyperLogLog is fast but estimates; exact distinct costs more | `approx_distinct` vs Spark `countDistinct` |
-| Idempotent backfills | Rerunning a day replaces it instead of adding a copy | `overwritePartitions()`, Airflow catchup |
+| Idempotent backfills | Rerunning a day replaces it instead of adding a copy | `overwritePartitions()`, Dagster partition backfills |
 
 ### Orchestration
 
 | Concept | What it means | Where |
 |---|---|---|
-| DAGs | Tasks with dependencies, run in order | Airflow `daily_batch` |
+| Partitioned assets | One run per day, any range backfilled in one click | Dagster `gold/daily_rollup` |
 | Asset-based orchestration | Schedule tables (assets) and their lineage, not just tasks | Dagster asset graph |
 | Sensors | Wait for a condition before running | `wait_for_complete_day` |
-| Retries with backoff | Try again after failures, waiting longer each time | Airflow and Dagster retry policies |
+| Retries with backoff | Try again after failures, waiting longer each time | Dagster retry policies |
 | Concurrency limits | Never run two jobs that write the same tables at once | Dagster run queue |
 
 ### Data quality and observability
@@ -220,7 +220,7 @@ Needs Docker (with Compose v2), [uv](https://docs.astral.sh/uv/), ~6 GB free RAM
 make setup          # Python deps
 make up             # build images, start everything; live ingest starts immediately
 make status
-make up-batch       # optional: Spark cluster + Airflow for the daily batch (~3 GB more)
+make daily-batch DAY=2026-12-24   # exact Spark rollup for a day, reconciled with Trino
 make up-stream      # optional: Flink + the trending-posts job (~2.5 GB more)
 make trending       # latest committed trending window
 make gameday SCENARIO=writer-down   # break a service, check its alert fires
@@ -233,8 +233,6 @@ make gameday SCENARIO=writer-down   # break a service, check its alert fires
 | Prometheus (alerts) | http://localhost:9090/alerts |
 | Alertmanager (routing, silences) | http://localhost:9093 |
 | Logs (Loki, via Grafana Explore) | http://localhost:3001/explore |
-| Airflow (daily batch, admin/admin) | http://localhost:8088 |
-| Spark master | http://localhost:8090 |
 | Flink | http://localhost:8091 |
 | Trino | `docker compose exec trino trino --user pipeline` |
 
@@ -252,7 +250,6 @@ Tests:
 make test               # unit tests, no services
 make test-integration   # crash, fencing and erasure proofs against the real stack
 make dbt-build          # models + 32 data tests
-make test-dags          # every Airflow DAG imports in the real image
 make bench              # record 3 min of live traffic, run both benchmarks
 ```
 
@@ -284,7 +281,6 @@ src/firehose/        ingest, writer, contracts, erasure, maintenance, lake metri
 dbt/                 silver + gold models, data tests
 orchestration/       Dagster asset graph, schedules, asset checks
 spark/jobs/          PySpark batch jobs
-airflow/dags/        Airflow DAGs
 flink/jobs/          Flink SQL jobs
 tests/               unit + integration (exactly-once, fencing, erasure)
 scripts/             writer and compaction benchmarks

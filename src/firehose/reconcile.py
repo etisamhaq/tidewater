@@ -5,7 +5,8 @@ same table at that exact snapshot (time travel) and recomputes every number.
 Two independent engines, one immutable input: any difference is a bug, not
 timing, so the check demands exact equality.
 
-Imports only the Trino client: it runs inside the Airflow image.
+Imports only the Trino client. Dagster runs it as the asset check
+`reconciles_with_trino` after each daily Spark run.
 """
 
 from __future__ import annotations
