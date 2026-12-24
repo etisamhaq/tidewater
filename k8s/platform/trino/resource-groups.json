@@ -1,0 +1,51 @@
+{
+  "rootGroups": [
+    {
+      "name": "global",
+      "softMemoryLimit": "100%",
+      "hardConcurrencyLimit": 10,
+      "maxQueued": 300,
+      "schedulingPolicy": "weighted_fair",
+      "subGroups": [
+        {
+          "name": "pipeline",
+          "softMemoryLimit": "70%",
+          "hardConcurrencyLimit": 6,
+          "maxQueued": 200,
+          "schedulingWeight": 10
+        },
+        {
+          "name": "bi",
+          "softMemoryLimit": "40%",
+          "hardConcurrencyLimit": 3,
+          "maxQueued": 50,
+          "schedulingWeight": 3
+        },
+        {
+          "name": "adhoc",
+          "softMemoryLimit": "20%",
+          "hardConcurrencyLimit": 1,
+          "maxQueued": 20,
+          "schedulingWeight": 1
+        }
+      ]
+    }
+  ],
+  "selectors": [
+    {
+      "user": "pipeline|admin|monitoring",
+      "group": "global.pipeline"
+    },
+    {
+      "source": "superset.*",
+      "group": "global.bi"
+    },
+    {
+      "user": "analyst",
+      "group": "global.bi"
+    },
+    {
+      "group": "global.adhoc"
+    }
+  ]
+}

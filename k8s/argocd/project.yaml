@@ -16,3 +16,22 @@ spec:
     - { group: "", kind: Namespace }
   namespaceResourceWhitelist:
     - { group: "*", kind: "*" }
+---
+# Cluster-wide platform add-ons (monitoring, logging) from their Helm charts.
+# They install CRDs and cluster roles, so they get their own project.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Cluster add-ons
+  sourceRepos:
+    - https://github.com/etisamhaq/tidewater.git
+    - https://prometheus-community.github.io/helm-charts
+    - https://grafana.github.io/helm-charts
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: monitoring }
+    - { server: https://kubernetes.default.svc, namespace: kube-system }
+  clusterResourceWhitelist:
+    - { group: "*", kind: "*" }

@@ -1,0 +1,7 @@
+# Monitoring objects for the pipeline namespace, read by kube-prometheus-stack
+# (k8s/argocd/apps/<env>/monitoring.yaml). Needs its CRDs, so AWS only.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - podmonitor.yaml
+  - prometheus-rules.yaml

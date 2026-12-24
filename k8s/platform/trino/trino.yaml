@@ -43,6 +43,8 @@ spec:
             - { name: etc, mountPath: /etc/trino/node.properties, subPath: node.properties }
             - { name: etc, mountPath: /etc/trino/access-control.properties, subPath: access-control.properties }
             - { name: etc, mountPath: /etc/trino/rules.json, subPath: rules.json }
+            - { name: etc, mountPath: /etc/trino/resource-groups.properties, subPath: resource-groups.properties }
+            - { name: etc, mountPath: /etc/trino/resource-groups.json, subPath: resource-groups.json }
             - { name: catalog, mountPath: /etc/trino/catalog }
             - { name: data, mountPath: /data/trino }
       volumes:

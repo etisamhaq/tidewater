@@ -6,7 +6,7 @@ groups:
       # A dead process exports nothing, so alerts computed from its own metrics
       # go silent exactly when they matter. These fire from Prometheus' view.
       - alert: ServiceDown
-        expr: up{job=~"ingest|writer"} == 0
+        expr: up{job=~"ingest|writer|trino|kafka|catalog-db"} == 0
         for: 2m
         labels: { severity: page }
         annotations:
@@ -105,3 +105,75 @@ groups:
         annotations:
           summary: Lake health queries are failing (Trino down or schema change)
           runbook: docs/runbooks/transform.md#trino
+
+  - name: platform
+    rules:
+      - alert: KafkaBrokerDown
+        expr: kafka_brokers < max_over_time(kafka_brokers[1d])
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: "{{ $value }} Kafka brokers visible, fewer than in the last day"
+          runbook: docs/runbooks/platform.md#kafka
+
+      - alert: KafkaUnderReplicated
+        expr: sum(kafka_topic_partition_under_replicated_partition) > 0
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $value }} Kafka partitions under-replicated"
+          runbook: docs/runbooks/platform.md#kafka
+
+      - alert: CatalogDatabaseDown
+        expr: pg_up{job="catalog-db"} == 0
+        for: 1m
+        labels: { severity: page }
+        annotations:
+          summary: The Iceberg catalog database is unreachable; every lake commit fails
+          runbook: docs/runbooks/platform.md#catalog-database
+
+      - alert: TrinoQueriesQueuing
+        expr: trino_execution_name_QueryManager_QueuedQueries > 20
+        for: 10m
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $value }} Trino queries queued for 10+ minutes"
+          runbook: docs/runbooks/platform.md#trino-queuing
+
+  # Data observability: the pipeline is up, but is the data still right?
+  - name: data-quality
+    rules:
+      - alert: CollectionVolumeDrop
+        expr: |
+          firehose_lake_collection_events_last_hour
+            < 0.5 * (firehose_lake_collection_events_last_hour offset 1d + firehose_lake_collection_events_last_hour offset 7d) / 2
+          and
+          (firehose_lake_collection_events_last_hour offset 1d + firehose_lake_collection_events_last_hour offset 7d) / 2 > 1000
+        for: 1h
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $labels.collection }}: {{ $value }} events last hour, under half the usual for this hour"
+          runbook: docs/runbooks/data-quality.md#volume-drop
+
+      - alert: CollectionVanished
+        expr: firehose_lake_collection_events_last_hour offset 1d > 1000 unless firehose_lake_collection_events_last_hour
+        for: 2h
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $labels.collection }} had events this hour yesterday and none now"
+          runbook: docs/runbooks/data-quality.md#volume-drop
+
+      - alert: ExtractedFieldNulls
+        expr: firehose_lake_null_ratio > 0.01
+        for: 30m
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $labels.table }}.{{ $labels.column }} is null in {{ $value | humanizePercentage }} of new rows"
+          runbook: docs/runbooks/data-quality.md#nulls
+
+      - alert: NewCollectionsSurge
+        expr: delta(firehose_lake_collections_seen[1h]) > 25
+        labels: { severity: warn }
+        annotations:
+          summary: "{{ $value }} new record collections in an hour"
+          runbook: docs/runbooks/data-quality.md#new-collections

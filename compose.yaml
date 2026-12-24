@@ -161,6 +161,9 @@ services:
       - ./infra/trino/etc/node.properties:/etc/trino/node.properties:ro
       - ./infra/trino/etc/access-control.properties:/etc/trino/access-control.properties:ro
       - ./infra/trino/etc/rules.json:/etc/trino/rules.json:ro
+      # Admission control: pipeline queries never queue behind dashboards.
+      - ./infra/trino/etc/resource-groups.properties:/etc/trino/resource-groups.properties:ro
+      - ./infra/trino/etc/resource-groups.json:/etc/trino/resource-groups.json:ro
     ports: ["8080:8080"]
     depends_on: [catalog]
     healthcheck:
@@ -212,13 +215,55 @@ services:
   prometheus:
     image: prom/prometheus:v3.4.1
     restart: unless-stopped
-    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=31d"]
     volumes:
       - ./infra/prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
     ports: ["9090:9090"]
-    depends_on: [alertmanager]
-    mem_limit: 384m
+    depends_on: [alertmanager, kafka-exporter, catalog-db-exporter]
+    mem_limit: 512m
+    networks: [lake]
+
+  # Exporters for the platform services that expose no Prometheus metrics of
+  # their own. Trino does (/metrics, scraped directly).
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.9.0
+    restart: unless-stopped
+    command: ["--kafka.server=kafka:9092", "--kafka.version=3.9.0"]
+    depends_on: [kafka]
+    mem_limit: 64m
+    networks: [lake]
+
+  catalog-db-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: postgresql://iceberg:iceberg@catalog-db:5432/iceberg?sslmode=disable
+    depends_on: [catalog-db]
+    mem_limit: 64m
+    networks: [lake]
+
+  # Logs: Alloy tails every container of this project into Loki (23 h).
+  loki:
+    image: grafana/loki:3.5.3
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml"]
+    volumes:
+      - ./infra/loki/loki.yml:/etc/loki/loki.yml:ro
+      - loki-data:/loki
+    ports: ["3100:3100"]
+    mem_limit: 256m
+    networks: [lake]
+
+  alloy:
+    image: grafana/alloy:v1.10.0
+    restart: unless-stopped
+    command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
+    volumes:
+      - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [loki]
+    mem_limit: 128m
     networks: [lake]
 
   alertmanager:
@@ -343,6 +388,7 @@ volumes:
   kafka-data:
   dagster-home:
   prometheus-data:
+  loki-data:
   airflow-db:
   flink-checkpoints:
 
