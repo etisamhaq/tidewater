@@ -13,6 +13,7 @@ resources:
   - lake-metrics.yaml
   - audit.yaml
   - dagster.yaml
+  - dagster-rbac.yaml
   - init-job.yaml
   - networkpolicy.yaml
 configMapGenerator:
@@ -20,6 +21,7 @@ configMapGenerator:
     literals:
       - KAFKA_BOOTSTRAP=kafka:9092
       - KAFKA_SECURITY_PROTOCOL=PLAINTEXT
+      - SPARK_LAUNCHER=k8s
       - ICEBERG_REST_URI=http://catalog:8181
       - S3_ENDPOINT=http://s3:8333
       - TRINO_HOST=trino

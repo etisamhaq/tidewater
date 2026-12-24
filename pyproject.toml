@@ -26,6 +26,14 @@ orchestration = [
   "dbt-trino==1.10.3",
   # Transitive (dagster-webserver); floor for GHSA-vj8h-fx38-h3vc and GHSA-r77w-qph3-7vf8.
   "graphql-core>=3.2.12",
+  # Launches the daily Spark rollup as a pod on Kubernetes (Dagster Pipes).
+  "dagster-k8s==0.29.35",
+]
+# The daily rollup job itself (its own image, docker/app.Dockerfile target
+# spark): PySpark in local mode, reporting back through Dagster Pipes.
+spark = [
+  "dagster-pipes==1.13.35",
+  "pyspark==3.5.8",
 ]
 
 [project.scripts]

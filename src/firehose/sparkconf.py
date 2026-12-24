@@ -1,43 +1,53 @@
 """Spark configuration for reading and writing the Iceberg lake.
 
-One function so that Airflow's SparkSubmitOperator, a manual spark-submit and
-tests all build the same session. Stdlib only: it is imported inside the
-Airflow image, which does not install the rest of the package.
+The daily batch runs Spark in local mode inside one process (a subprocess of
+the Dagster daemon locally, its own pod on Kubernetes): one day is ~1M rows,
+which one JVM processes in under a minute. No standalone cluster to run.
 """
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 from firehose.config import Settings
 
+ICEBERG_VERSION = "1.9.1"
+JARS_DIR = Path(os.environ.get("SPARK_JARS_DIR", "/opt/jars"))
 ICEBERG_JARS = [
-    "/opt/jars/iceberg-spark-runtime-3.5_2.12-1.9.1.jar",
-    "/opt/jars/iceberg-aws-bundle-1.9.1.jar",
+    JARS_DIR / f"iceberg-spark-runtime-3.5_2.12-{ICEBERG_VERSION}.jar",
+    JARS_DIR / f"iceberg-aws-bundle-{ICEBERG_VERSION}.jar",
+]
+ICEBERG_PACKAGES = [
+    f"org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:{ICEBERG_VERSION}",
+    f"org.apache.iceberg:iceberg-aws-bundle:{ICEBERG_VERSION}",
 ]
 
-# Same S3 checksum opt-out as every other client (docs/runbooks/storage.md),
-# for the driver JVM and for every executor JVM.
+# Same S3 checksum opt-out as every other client (docs/runbooks/storage.md).
 _JAVA_OPTS = (
     "-Daws.requestChecksumCalculation=WHEN_REQUIRED -Daws.responseChecksumValidation=WHEN_REQUIRED"
 )
 
 
-def spark_conf(s: Settings, *, driver_host: str | None = None) -> dict[str, str]:
+def spark_conf(s: Settings) -> dict[str, str]:
     cat = "spark.sql.catalog.lake"
     conf = {
-        "spark.jars": ",".join(ICEBERG_JARS),
+        "spark.master": os.environ.get("SPARK_MASTER", "local[2]"),
         "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
         f"{cat}": "org.apache.iceberg.spark.SparkCatalog",
         f"{cat}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
         f"{cat}.client.region": s.s3_region,
         "spark.sql.session.timeZone": "UTC",
         "spark.driver.extraJavaOptions": _JAVA_OPTS,
-        "spark.executor.extraJavaOptions": _JAVA_OPTS,
-        # Small, predictable footprint: the whole stack shares one laptop.
-        "spark.executor.memory": "768m",
-        "spark.executor.cores": "2",
-        "spark.cores.max": "2",
+        "spark.driver.memory": os.environ.get("SPARK_DRIVER_MEMORY", "1g"),
         "spark.sql.shuffle.partitions": "8",
+        "spark.ui.enabled": "false",
     }
+    # The image ships the jars; elsewhere (CI, a laptop) Spark fetches them.
+    if all(j.exists() for j in ICEBERG_JARS):
+        conf["spark.jars"] = ",".join(str(j) for j in ICEBERG_JARS)
+    else:
+        conf["spark.jars.packages"] = ",".join(ICEBERG_PACKAGES)
     if s.catalog_type == "glue":
         conf[f"{cat}.type"] = "glue"
     else:
@@ -49,24 +59,4 @@ def spark_conf(s: Settings, *, driver_host: str | None = None) -> dict[str, str]
     if s.s3_access_key:
         conf[f"{cat}.s3.access-key-id"] = s.s3_access_key
         conf[f"{cat}.s3.secret-access-key"] = s.s3_secret_key
-    if driver_host:
-        # Client mode: executors on the Spark worker must reach the driver,
-        # which runs inside the Airflow task. Fixed ports keep that routable.
-        conf |= {
-            "spark.driver.host": driver_host,
-            "spark.driver.bindAddress": "0.0.0.0",
-            "spark.driver.port": "7078",
-            "spark.blockManager.port": "7079",
-        }
     return conf
-
-
-def as_submit_flags(s: Settings) -> str:
-    """For a manual run: spark-submit $(python -m firehose.sparkconf) job.py"""
-    return " ".join(
-        f"--conf {k}={v!r}" if " " in v else f"--conf {k}={v}" for k, v in spark_conf(s).items()
-    )
-
-
-if __name__ == "__main__":
-    print(as_submit_flags(Settings()))

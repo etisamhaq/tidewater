@@ -11,9 +11,11 @@ lineage, so gold never builds from rows that a pending delete should remove.
 
 import json
 import os
+import re
+import sys
 import urllib.request
 from collections.abc import Mapping
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,20 +23,25 @@ from confluent_kafka import Consumer, TopicPartition
 from dagster import (
     AssetCheckResult,
     AssetCheckSeverity,
+    AssetCheckSpec,
     AssetExecutionContext,
     AssetKey,
     AssetSelection,
     AssetSpec,
+    DailyPartitionsDefinition,
     DefaultScheduleStatus,
     DefaultSensorStatus,
     Definitions,
     MaterializeResult,
     MetadataValue,
+    PipesSubprocessClient,
     RetryPolicy,
+    RetryRequested,
     RunFailureSensorContext,
     ScheduleDefinition,
     asset,
     asset_check,
+    build_schedule_from_partitioned_job,
     define_asset_job,
     job,
     op,
@@ -45,6 +52,7 @@ from dagster_dbt import DagsterDbtTranslator, DbtCliResource, DbtProject, dbt_as
 from firehose import erasure, maintenance
 from firehose.config import get_settings
 from firehose.lake import catalog, committed_offsets
+from firehose.reconcile import ReconciliationError, reconcile_day
 
 DBT_DIR = Path(os.environ.get("DBT_PROJECT_DIR", Path(__file__).resolve().parents[2] / "dbt"))
 dbt_project = DbtProject(project_dir=DBT_DIR, profiles_dir=DBT_DIR)
@@ -166,9 +174,125 @@ def maintenance_job():
 
 transform_job = define_asset_job(
     "transform",
-    selection=AssetSelection.all() - AssetSelection.keys(bronze_events.key),
+    selection=AssetSelection.all()
+    - AssetSelection.keys(bronze_events.key, AssetKey(["gold", "daily_rollup"])),
     tags={"dagster/max_concurrent_runs": "1"},
 )
+
+# ---- Daily batch: exact rollup with Spark, verified by Trino ----------------
+# One partition per UTC day. Spark runs in local mode through Dagster Pipes: a
+# subprocess of this process locally, its own pod on Kubernetes
+# (SPARK_LAUNCHER=k8s), so a heavy day never starves the daemon. Backfilling a
+# range of days is a Dagster partition backfill; the job is idempotent per day.
+_REPO = Path(__file__).resolve().parents[2]
+SPARK_JOB = Path(os.environ.get("SPARK_JOBS_DIR", _REPO / "spark" / "jobs")) / "daily_rollup.py"
+# Silver must have been built past the end of the day, plus the dbt lookback,
+# before the day is final. Late events inside that margin are included.
+SETTLE_MINUTES = 30
+daily = DailyPartitionsDefinition(start_date="2026-11-25", timezone="UTC")
+
+
+def _day_is_complete(day: date) -> bool:
+    rows = erasure.execute(
+        erasure.connect(get_settings()),
+        f"SELECT max(_ingested_at) > TIMESTAMP '{day} 00:00:00 UTC' + INTERVAL '1' DAY "
+        f"+ INTERVAL '{SETTLE_MINUTES}' MINUTE FROM lake.silver.events",
+    )
+    return bool(rows[0][0])
+
+
+def _spark_image() -> str:
+    """The Spark image built from the same commit as this daemon's image.
+
+    Both are published together (…/orchestration:SHA, …/spark:SHA; locally
+    firehose-orchestration:dev, firehose-spark:dev), so promoting the daemon's
+    tag promotes the job too.
+    """
+    if image := os.environ.get("SPARK_IMAGE"):
+        return image
+    from kubernetes import client, config
+
+    config.load_incluster_config()
+    pod = client.CoreV1Api().read_namespaced_pod(
+        os.environ["POD_NAME"], os.environ["POD_NAMESPACE"]
+    )
+    repo, _, tag = pod.spec.containers[0].image.rpartition(":")
+    return re.sub(r"orchestration(?=[^/]*$)", "spark", repo) + ":" + tag
+
+
+def _run_spark(context: AssetExecutionContext, day: date):
+    args = ["--day", str(day)]
+    if os.environ.get("SPARK_LAUNCHER") == "k8s":
+        from dagster_k8s import PipesK8sClient
+
+        return PipesK8sClient().run(
+            context=context,
+            image=_spark_image(),
+            command=["python", "/app/spark/jobs/daily_rollup.py", *args],
+            namespace=os.environ.get("POD_NAMESPACE", "firehose"),
+            base_pod_spec={
+                "serviceAccountName": os.environ.get("SPARK_SERVICE_ACCOUNT", "default"),
+                "securityContext": {
+                    "runAsNonRoot": True,
+                    "runAsUser": 10001,
+                    "seccompProfile": {"type": "RuntimeDefault"},
+                },
+                "containers": [
+                    {
+                        "envFrom": [
+                            {"configMapRef": {"name": "firehose-config"}},
+                            {"secretRef": {"name": "lake-credentials"}},
+                        ],
+                        "resources": {
+                            "requests": {"cpu": "1", "memory": "2Gi"},
+                            "limits": {"memory": "2560Mi"},
+                        },
+                        "securityContext": {
+                            "allowPrivilegeEscalation": False,
+                            "capabilities": {"drop": ["ALL"]},
+                        },
+                    }
+                ],
+            },
+        )
+    return PipesSubprocessClient().run(
+        context=context, command=[sys.executable, str(SPARK_JOB), *args], env=dict(os.environ)
+    )
+
+
+@asset(
+    key=AssetKey(["gold", "daily_rollup"]),
+    group_name="gold",
+    partitions_def=daily,
+    deps=[AssetKey(["silver", "events"])],
+    kinds={"spark", "iceberg"},
+    description="Exact daily counts (PySpark, count DISTINCT) at a pinned silver snapshot.",
+    check_specs=[AssetCheckSpec("reconciles_with_trino", asset=AssetKey(["gold", "daily_rollup"]))],
+    retry_policy=RetryPolicy(max_retries=2, delay=300),
+)
+def daily_rollup(context: AssetExecutionContext):
+    day = date.fromisoformat(context.partition_key)
+    if not _day_is_complete(day):
+        # Wait for silver to pass the end of the day; give up after 6 hours.
+        raise RetryRequested(max_retries=36, seconds_to_wait=600)
+    yield from _run_spark(context, day).get_results()
+    # Trino recomputes the same day at the same snapshot: two engines must agree.
+    try:
+        result = reconcile_day(get_settings(), day)
+        yield AssetCheckResult(check_name="reconciles_with_trino", passed=True, metadata=result)
+    except ReconciliationError as e:
+        yield AssetCheckResult(
+            check_name="reconciles_with_trino",
+            passed=False,
+            severity=AssetCheckSeverity.ERROR,
+            metadata={"error": str(e)},
+        )
+
+
+daily_batch_job = define_asset_job(
+    "daily_batch", selection=AssetSelection.keys(daily_rollup.key), partitions_def=daily
+)
+
 
 ALERTMANAGER_URL = os.environ.get("ALERTMANAGER_URL", "http://alertmanager:9093")
 
@@ -210,10 +334,17 @@ def run_failure_to_alertmanager(context: RunFailureSensorContext) -> None:
 
 
 defs = Definitions(
-    assets=[bronze_events, lake_models, erasure_requests],
+    assets=[bronze_events, lake_models, erasure_requests, daily_rollup],
     asset_checks=[erasure_within_slo, bronze_fresh_and_caught_up],
-    jobs=[transform_job, maintenance_job],
+    jobs=[transform_job, maintenance_job, daily_batch_job],
     schedules=[
+        # 00:30 UTC runs the day that just ended.
+        build_schedule_from_partitioned_job(
+            daily_batch_job,
+            hour_of_day=0,
+            minute_of_hour=30,
+            default_status=DefaultScheduleStatus.RUNNING,
+        ),
         ScheduleDefinition(
             job=transform_job,
             cron_schedule="*/5 * * * *",

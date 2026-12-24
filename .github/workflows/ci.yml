@@ -82,7 +82,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with: { version: "0.7.13", enable-cache: true }
-      - run: uv sync --frozen --group dev --group orchestration
+      - run: uv sync --frozen --group dev --group orchestration --group spark
+      - uses: actions/setup-java@v4  # the daily Spark rollup runs in local mode
+        with: { distribution: temurin, java-version: "17" }
       - name: Start storage, catalog, Kafka
         run: docker compose up -d --wait s3 catalog kafka
       # Before Trino: its audit listener needs the trino.query-completed topic.
@@ -104,24 +106,13 @@ jobs:
           for c in $(docker compose ps -aq); do docker inspect --format '{{.Name}} {{json .State.Health}}' "$c"; done
           docker compose logs --tail 200
 
-  airflow-dags:
-    # Builds the real Airflow image (Java, PySpark, Iceberg jars) and imports
-    # every DAG in it, so a broken import or dependency fails here, not at 00:30.
-    needs: lint-and-unit
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker compose --profile batch build airflow-scheduler
-      - run: make test-dags
-
   images:
     # All five images: built on every PR, scanned, and on main pushed with an
     # SBOM and a keyless cosign signature (verifiable against this workflow's
     # identity). Images built from our own code (runtime, orchestration) fail
     # on any fixable HIGH or CRITICAL vulnerability. Images that are an
-    # upstream image plus a jar (catalog, flink, airflow) are scanned and
-    # reported; their fix is an upstream version bump, tracked in the roadmap
-    # (Airflow 2 is end of life: decision D1).
+    # upstream image plus a jar (catalog, flink) or upstream Spark (spark) are
+    # scanned and reported; their fix is an upstream version bump.
     needs: lint-and-unit
     runs-on: ubuntu-24.04
     permissions: { contents: read, packages: write, id-token: write }
@@ -133,7 +124,8 @@ jobs:
           - { name: orchestration, file: docker/app.Dockerfile, target: orchestration, gate: true }
           - { name: catalog, file: docker/catalog.Dockerfile, target: "", gate: false }
           - { name: flink, file: docker/flink.Dockerfile, target: "", gate: false }
-          - { name: airflow, file: docker/airflow.Dockerfile, target: "", gate: false }
+          # Spark bundles Hadoop-era jars whose fixes need a Spark release.
+          - { name: spark, file: docker/app.Dockerfile, target: spark, gate: false }
     env:
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
       PUBLISH: ${{ github.ref == 'refs/heads/main' }}
@@ -196,7 +188,7 @@ jobs:
     # Staging and prod move only through promotion PRs (scripts/promote.py).
     # The commit is made with GITHUB_TOKEN, which does not trigger another run.
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: [images, integration, security, airflow-dags, manifests]
+    needs: [images, integration, security, manifests]
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     concurrency: { group: promote-dev, cancel-in-progress: false }
