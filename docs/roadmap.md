@@ -446,6 +446,10 @@ snapshot of account status) and `dim_date` in gold, erasure-covered, masked and
 filtered for analysts like silver, with enforced contracts on every gold model.
 `dim_account` history starts when the snapshot is first built (account events
 before that are not replayed).
+*Full reconciliation:* every daily partition first checks that bronze and
+silver.events hold exactly the same event ids for the day (16 hash buckets per
+day to stay inside Trino's memory; 2.9M ids in 52 s locally), as the asset
+check `silver_matches_bronze`; the rollup is not computed from an incomplete day.
 
 ### Phase 5: Observability and reliability (2 weeks)
 

@@ -32,6 +32,7 @@ from dagster import (
     DefaultScheduleStatus,
     DefaultSensorStatus,
     Definitions,
+    Failure,
     MaterializeResult,
     MetadataValue,
     PipesSubprocessClient,
@@ -52,7 +53,7 @@ from dagster_dbt import DagsterDbtTranslator, DbtCliResource, DbtProject, dbt_as
 from firehose import erasure, maintenance
 from firehose.config import get_settings
 from firehose.lake import catalog, committed_offsets
-from firehose.reconcile import ReconciliationError, reconcile_day
+from firehose.reconcile import ReconciliationError, reconcile_day, reconcile_lake_day
 
 DBT_DIR = Path(os.environ.get("DBT_PROJECT_DIR", Path(__file__).resolve().parents[2] / "dbt"))
 dbt_project = DbtProject(project_dir=DBT_DIR, profiles_dir=DBT_DIR)
@@ -267,7 +268,10 @@ def _run_spark(context: AssetExecutionContext, day: date):
     deps=[AssetKey(["silver", "events"])],
     kinds={"spark", "iceberg"},
     description="Exact daily counts (PySpark, count DISTINCT) at a pinned silver snapshot.",
-    check_specs=[AssetCheckSpec("reconciles_with_trino", asset=AssetKey(["gold", "daily_rollup"]))],
+    check_specs=[
+        AssetCheckSpec("silver_matches_bronze", asset=AssetKey(["gold", "daily_rollup"])),
+        AssetCheckSpec("reconciles_with_trino", asset=AssetKey(["gold", "daily_rollup"])),
+    ],
     retry_policy=RetryPolicy(max_retries=2, delay=300),
 )
 def daily_rollup(context: AssetExecutionContext):
@@ -275,6 +279,19 @@ def daily_rollup(context: AssetExecutionContext):
     if not _day_is_complete(day):
         # Wait for silver to pass the end of the day; give up after 6 hours.
         raise RetryRequested(max_retries=36, seconds_to_wait=600)
+    # The whole day, bronze against silver, before Spark computes from silver:
+    # an exact rollup of incomplete data would be exactly wrong.
+    try:
+        swept = reconcile_lake_day(get_settings(), day)
+    except ReconciliationError as e:
+        yield AssetCheckResult(
+            check_name="silver_matches_bronze",
+            passed=False,
+            severity=AssetCheckSeverity.ERROR,
+            metadata={"error": str(e)},
+        )
+        raise Failure(f"silver.events is not complete for {day}; not computing the rollup") from e
+    yield AssetCheckResult(check_name="silver_matches_bronze", passed=True, metadata=swept)
     yield from _run_spark(context, day).get_results()
     # Trino recomputes the same day at the same snapshot: two engines must agree.
     try:

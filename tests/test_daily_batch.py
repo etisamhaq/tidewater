@@ -17,7 +17,7 @@ import pytest
 
 from firehose import erasure
 from firehose.config import get_settings
-from firehose.reconcile import reconcile_day
+from firehose.reconcile import reconcile_day, reconcile_lake_day
 from tests import synthetic as syn
 from tests.stack import ROOT, dbt, produce, write_until
 
@@ -45,6 +45,10 @@ def test_spark_rollup_reconciles_with_trino():
     dbt("run", "--select", "silver.events")
 
     day = datetime.now(UTC).date()
+    # The daily sweep: silver holds exactly bronze's event ids for the day.
+    swept = reconcile_lake_day(s, day)
+    assert swept["bronze_ids"] >= len(events)
+    assert swept["missing_in_silver"] == swept["not_in_bronze"] == 0
     out = subprocess.run(
         [sys.executable, str(ROOT / "spark/jobs/daily_rollup.py"), "--day", str(day)],
         capture_output=True,

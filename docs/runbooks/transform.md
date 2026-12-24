@@ -31,3 +31,27 @@ failure clears by itself after the next good run.
 3. `maintenance`: `MaintenanceIncomplete` names partitions too large to compact;
    see [maintenance](maintenance.md).
 4. Repeated failures also burn the silver freshness SLO, which pages.
+
+## Daily batch failed
+The `daily_batch` run for a day (partition of `gold/daily_rollup`) failed; the
+run-failure sensor alerts. Its steps, in order:
+
+1. **Waiting for the day to close.** The asset retries every 10 minutes until
+   silver has data 30 minutes past the end of the day, for up to 6 hours. If
+   it gave up, silver is stale: see [Stale](#stale) first.
+2. **`silver_matches_bronze` failed.** For that day bronze and silver.events do
+   not hold the same event ids; the check's metadata gives the counts. Missing
+   in silver: rebuild the day's silver rows
+   (`cd dbt && uv run dbt build --select silver --full-refresh --profiles-dir .`
+   is the blunt version; check the bronze_window macro first). Not in bronze:
+   a silver row without its source is a bug; do not delete it until it is
+   understood. The rollup is not computed until this passes.
+3. **Spark failed.** The step logs carry Spark's output (Dagster Pipes). On
+   Kubernetes the pod is `dagster-pipes-*`; `kubectl logs` it if the run log
+   is cut short. Usual causes: out of memory (raise `SPARK_DRIVER_MEMORY` and
+   the pod limit), or the catalog unreachable.
+4. **`reconciles_with_trino` failed.** Spark and Trino disagree at the same
+   snapshot: a bug in one of them, not timing. Compare the groups in the error.
+
+Re-run a day: Dagster UI → Assets → gold/daily_rollup → Materialize → pick the
+partition (or a range: a backfill). By hand: `make daily-batch DAY=2026-12-24`.
