@@ -23,6 +23,10 @@ spec:
           envFrom:
             - configMapRef: { name: firehose-config }
             - secretRef: { name: lake-credentials }
+          env:
+            # Static membership: a restarted container keeps its partitions.
+            - name: WRITER_INSTANCE_ID
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
           ports: [{ name: metrics, containerPort: 9100 }]
           readinessProbe: { tcpSocket: { port: metrics }, periodSeconds: 10 }
           livenessProbe: { tcpSocket: { port: metrics }, periodSeconds: 20, failureThreshold: 3 }

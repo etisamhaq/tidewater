@@ -94,6 +94,13 @@ jobs:
       - name: Start Trino
         run: docker compose up -d --wait --no-deps trino
       - run: uv run pytest -m integration -q
+      # Load regression: one writer must keep at least 20x the live rate
+      # (248 events/s) on a CI runner, with every event in the table once.
+      - name: Writer throughput floor
+        run: |
+          mkdir -p .scratch
+          uv run python -m scripts.bench_writer --synthetic 44714 --repeat 20 --writers 1 \
+            --min-events-per-second 5000 --out .scratch/writer-ci.jsonl
       - name: dbt build (models + data tests)
         working-directory: dbt
         env: { DBT_TARGET: ci }

@@ -403,8 +403,8 @@ are generated from code, tested end to end against Trino in CI
 (`test_access.py`) and cross-checked against the dbt classification; OPA would
 add a server and a second policy language for the same rules. Revisit if
 policies need data from outside Trino.
-*Not yet:* Superset user impersonation and its cache TTL (Superset itself is not
-deployed yet); OpenLineage (column-level reads are already in the audit log;
+Superset user impersonation and a per-user results cache with a 10-minute TTL
+came with Superset in phase 4. *Not yet:* OpenLineage (column-level reads are already in the audit log;
 lineage needs a backend such as Marquez, deferred); OIDC in front of Grafana,
 Dagster and Argo CD (configuration at deployment, phase 2).
 
@@ -465,8 +465,14 @@ site (with catalog) published by CI as an artifact on every run.
 `gold.trending_windows` (Iceberg sink, exactly once, from the committed topic),
 covered by erasure, masks and maintenance; verified locally (CI does not run
 Flink). MiniCluster unit tests are not done (the job is SQL, not Java).
-*Remaining in this phase:* the historical backfill; versioned models (none
-needed until a breaking change).
+*Historical backfill: dropped (Dec 2026).* Built and tested (repo exports
+into a separate bronze table, merged into silver insert-only and
+erasure-aware), then removed before merging: the lake does not need history to
+work, and a slice of real accounts' full repositories is more personal data to
+hold for little gain. Consequences: the lake cannot be rebuilt from source
+(phase 6 needs another strategy), and D2's condition for keeping Spark no
+longer holds. *Remaining:* versioned models (none needed until a breaking
+change).
 
 ### Phase 5: Observability and reliability (2 weeks)
 
@@ -515,7 +521,7 @@ Design first, because the standard answers break erasure:
 | Asset | Strategy | RPO / RTO target |
 |---|---|---|
 | Live stream | Kafka multi-AZ (RF 3, `min.insync.replicas=2`); Jetstream lookback (~36 h) covers short outages | 0 / 30 min |
-| Lake (bronze, silver, gold) | **Rebuild from source** with the Phase 4 backfill rather than replicate: no second copy to erase. Optional: versioned bucket with noncurrent-version expiry, and the physical-erasure SLO restated to include lifecycle lag | Backfill-bounded / hours |
+| Lake (bronze, silver, gold) | ~~Rebuild from source with the Phase 4 backfill~~: the backfill was dropped, so only Jetstream's ~36 h lookback can be replayed. To decide: a versioned bucket with noncurrent-version expiry inside the physical-erasure window (the 24 h SLO restated to include lifecycle lag), or accept losing history beyond the lookback | To decide |
 | Catalog | Glue is regional and managed; metadata files live in S3. Documented `register_table` recovery (already exercised once) | Minutes / 1 h |
 | Dagster state, Airflow state, Superset metadata | RDS Multi-AZ, automated snapshots; dashboards also restorable from Git | 5 min / 30 min |
 | Infrastructure | Terraform + Argo CD: a new region from code | n/a / 1 day |
@@ -543,6 +549,30 @@ other than the author has executed.
 **Exit:** 100× live sustained in staging for 1 hour with SLOs met; erasure run
 time independent of bronze size; cost per million events published.
 
+**Status (Dec 2026): started.**
+*Writer:* the two named fixes (overlapping parsing with the commit;
+cooperative-sticky rebalancing) were built and measured A/B, and moved nothing
+(about 28k events/s either way; a profile shows commits are 1.3 s of a run, so
+the loop is bound by parsing and the Kafka consume, not the commit). Neither
+was kept; static membership was ([benchmarks](benchmarks.md)).
+*Load regression in CI:* the writer benchmark runs on synthetic events after
+the integration tests, with a floor of 5,000 events/s (20× live) and an
+exactly-once check. *Targeted maintenance* was already in place: compaction is
+per partition, delete-bearing partitions first, untouched ones skipped.
+*Sort order on `did`:* not done; it only prunes when a partition spans many
+files or row groups, which no local table does, so the gain cannot be measured
+here and the cost (sorting inside the erasure-critical compaction) would be
+taken on faith.
+*Erasure pruning by day does not work as proposed (3.8).* Measured on 136,158
+local delete requests, by the creation time in each record key (a TID): 25%
+of deleted records were under an hour old, 59% under 30 days (bronze's
+retention), spread across all of those days. A 5-minute batch holds thousands
+of requests, so the union of their days covers every retained partition and
+day predicates prune nothing. Bounding erasure needs a different mechanism,
+which is an open decision.
+*Not yet:* 10× and 100× load in staging, and cost (budgets, tags, spot) need
+AWS.
+
 ### Timeline
 
 | Phase | Weeks | Depends on |
@@ -566,7 +596,7 @@ Phase 2 is done.
 | # | Decision | Recommendation |
 |---|---|---|
 | D1 | One orchestrator: Dagster or Airflow | **Dagster.** The erasure ordering is a property of its asset graph (ADR 0007), it already owns most of the work, and Airflow 2 is end-of-life, so staying on Airflow means a 3.x migration anyway |
-| D2 | Keep Spark | **Only for the backfill.** If the backfill is not built, compute the exact daily rollup in Trino and drop Spark |
+| D2 | Keep Spark | **Only for the backfill.** If the backfill is not built, compute the exact daily rollup in Trino and drop Spark . *Dec 2026:* the backfill was dropped; Spark still runs the daily rollup (ADR 0010) and is the next thing to remove if its image's findings or cost matter |
 | D3 | AWS spend for a real deployment | Dev environment only, torn down when idle; MSK Serverless or a single small cluster; budget alarm from day one |
 | D4 | Hidden-account policy (F4) | Implement hiding with a Trino row filter for analysts; it matches the ADR and is testable |
 | D5 | Backup vs erasure | Rebuild-from-source as primary DR; no versioned bucket |

@@ -27,6 +27,10 @@ class Settings:
     raw_topic: str = field(default_factory=lambda: _env("RAW_TOPIC", "jetstream.raw"))
     dlq_topic: str = field(default_factory=lambda: _env("DLQ_TOPIC", "jetstream.dlq"))
     writer_group: str = field(default_factory=lambda: _env("WRITER_GROUP", "lake-writer"))
+    # Kafka static membership (group.instance.id): a writer restarted under the
+    # same id gets its partitions back without a rebalance. Must be unique per
+    # writer (Kubernetes sets the pod name); empty means dynamic membership.
+    writer_instance_id: str = field(default_factory=lambda: _env("WRITER_INSTANCE_ID", ""))
     # Lake. catalog_type "rest" (local: Iceberg REST) or "glue" (AWS Glue Data Catalog).
     catalog_type: str = field(default_factory=lambda: _env("CATALOG_TYPE", "rest"))
     rest_uri: str = field(default_factory=lambda: _env("ICEBERG_REST_URI", "http://localhost:8181"))
