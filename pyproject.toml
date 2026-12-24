@@ -15,14 +15,17 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "pytest==8.4.1",
+  "pytest==9.2.0",
+  "pytest-cov==6.2.1",
   "ruff==0.12.1",
 ]
 orchestration = [
-  "dagster==1.11.10",
-  "dagster-webserver==1.11.10",
-  "dagster-dbt==0.27.10",
-  "dbt-trino==1.9.3",
+  "dagster==1.13.35",
+  "dagster-webserver==1.13.35",
+  "dagster-dbt==0.29.35",
+  "dbt-trino==1.10.3",
+  # Transitive (dagster-webserver); floor for GHSA-vj8h-fx38-h3vc and GHSA-r77w-qph3-7vf8.
+  "graphql-core>=3.2.12",
 ]
 
 [project.scripts]

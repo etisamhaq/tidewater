@@ -265,11 +265,15 @@ writer, the Dagster transform and maintenance jobs, and the Trino access rules
 were verified on a fresh cluster. The pipeline pods meet the `restricted` Pod
 Security Standard; only the local platform images need `baseline`.
 
-**AWS, not deployed:** [`infra/terraform`](infra/terraform) (validated with
-`terraform validate`) creates a VPC, EKS, MSK, a KMS-encrypted unversioned S3
-bucket (versioning would keep erased files), Glue databases and an IRSA role.
-[`k8s/overlays/aws`](k8s/overlays/aws) switches the app to MSK, S3 and Glue.
-It renders in CI but has never run against a real account.
+**AWS, not deployed:** [`infra/terraform`](infra/terraform) has one platform
+module and three environments (`envs/dev`, `envs/staging`, `envs/prod`, remote
+state in S3 created by `bootstrap/`). Each creates a VPC, EKS 1.36, MSK, a
+KMS-encrypted unversioned S3 bucket (versioning would keep erased files), Glue
+databases and an IRSA role; CI validates all of them. The overlays
+`k8s/overlays/aws-{dev,staging,prod}` switch the app to MSK, S3 and Glue, and
+[Argo CD](k8s/argocd) deploys them: every green build of `main` reaches dev,
+and `make promote FROM=dev TO=staging` opens the promotion PR for the next
+environment. None of it has run against a real account yet (roadmap phase 2).
 
 ## Repository
 

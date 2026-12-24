@@ -3,7 +3,7 @@ DBT := cd dbt && uv run dbt
 export AWS_REQUEST_CHECKSUM_CALCULATION := when_required
 
 
-.PHONY: up-batch test-dags up-stream trending catch-up
+.PHONY: up-batch test-dags up-stream trending catch-up promote
 .PHONY: help setup up down nuke status test test-integration lint fmt dbt-build \
         transform maintain erasure bench kind-up kind-down dashboard
 
@@ -95,6 +95,14 @@ kind-up:  ## Deploy to a local kind cluster (stop `make up` first: ~4 GB RAM eac
 	kubectl apply -k k8s/overlays/kind
 	kubectl -n firehose wait --for=condition=complete job/init --timeout=10m
 	kubectl -n firehose rollout status deploy/writer deploy/ingest --timeout=5m
+
+promote:  ## Promote image tags one environment up and open a PR: make promote FROM=dev TO=staging
+	@test -n "$(FROM)" -a -n "$(TO)" || { echo "usage: make promote FROM=dev TO=staging"; exit 2; }
+	git switch -c promote-$(FROM)-to-$(TO)-$$(date +%Y%m%d%H%M)
+	python3 scripts/promote.py --from $(FROM) --to $(TO) $(if $(SKIP_HEALTH_CHECK),--skip-health-check)
+	git commit -am "Promote $(FROM) to $(TO)"
+	git push -u origin HEAD
+	gh pr create --fill --base main
 
 kind-down:  ## Delete the kind cluster
 	kind delete cluster --name firehose

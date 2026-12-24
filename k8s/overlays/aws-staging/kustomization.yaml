@@ -1,0 +1,28 @@
+# AWS staging. Deployed when a promotion PR from dev (make promote FROM=dev TO=staging) is merged.
+# The REPLACE_WITH values are this environment's Terraform outputs
+# (terraform -chdir=infra/terraform/envs/staging output).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: firehose
+resources:
+  - ../../aws
+images:
+  - name: firehose-app
+    newName: ghcr.io/etisamhaq/tidewater/runtime
+    newTag: GIT_SHA
+  - name: firehose-orchestration
+    newName: ghcr.io/etisamhaq/tidewater/orchestration
+    newTag: GIT_SHA
+configMapGenerator:
+  - name: firehose-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=staging
+      - KAFKA_BOOTSTRAP=REPLACE_WITH_staging_msk_bootstrap
+      - LAKE_BUCKET=REPLACE_WITH_staging_lake_bucket
+patches:
+  - target: { kind: ServiceAccount, name: firehose }
+    patch: |
+      - op: replace
+        path: /metadata/annotations/eks.amazonaws.com~1role-arn
+        value: REPLACE_WITH_staging_pipeline_role_arn

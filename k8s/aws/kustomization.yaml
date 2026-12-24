@@ -1,20 +1,21 @@
 # AWS: MSK for Kafka, S3 for storage, Glue Data Catalog for Iceberg metadata,
 # IAM roles for service accounts instead of static keys. Trino runs in-cluster.
-# Rendered and schema-checked in CI; not deployed (no AWS account attached to
-# this repo). Fill in the values Terraform outputs (infra/terraform).
+# Shared by the three AWS environments (k8s/overlays/aws-dev, -staging,
+# -prod), which set the image tags and each environment's Terraform outputs.
+# Not applied on its own.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: firehose
 resources:
-  - ../../base
-  - ../../platform/trino
+  - ../base
+  - ../platform/trino
   - serviceaccount.yaml
 images:
   - name: firehose-app
-    newName: ghcr.io/OWNER/firehose-lakehouse/runtime
+    newName: ghcr.io/etisamhaq/tidewater/runtime
     newTag: GIT_SHA
   - name: firehose-orchestration
-    newName: ghcr.io/OWNER/firehose-lakehouse/orchestration
+    newName: ghcr.io/etisamhaq/tidewater/orchestration
     newTag: GIT_SHA
 configMapGenerator:
   - name: firehose-config

@@ -1,0 +1,6 @@
+# A promotion to prod, and changes to prod's infrastructure, need an owner's
+# review (enforce with branch protection: "Require review from Code Owners").
+/k8s/overlays/aws-prod/        @etisamhaq
+/infra/terraform/envs/prod/    @etisamhaq
+/infra/terraform/modules/      @etisamhaq
+/k8s/argocd/                   @etisamhaq

@@ -1,0 +1,3 @@
+# Reviewed false positives (gitleaks fingerprint: commit:file:rule:line).
+# src/firehose/ingest.py: `key=key` is a Kafka message key argument, not a credential.
+11b23f332ad32997d5f4c462ea2ba6fefe604155:src/firehose/ingest.py:generic-api-key:102

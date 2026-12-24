@@ -1,7 +1,16 @@
+# Targets (select with DBT_TARGET or --target):
+#   local  the Compose stack (default)
+#   ci     the stack CI starts; same as local, kept separate so CI-only
+#          settings never leak into a developer's runs
+#   dev    a developer's own schemas on the dev environment's Trino (never
+#          prod's: prod accepts only JWTs): models build into
+#          dev_<DBT_DEV_NAME>_silver / _gold (macros/generate_schema_name.sql)
+#          while reading the shared bronze source
+#   prod   the deployed Trino, over TLS with a JWT (Phase 3 issues it via OIDC)
 firehose:
-  target: local
+  target: "{{ env_var('DBT_TARGET', 'local') }}"
   outputs:
-    local:
+    local: &local
       type: trino
       method: none
       user: "{{ env_var('TRINO_USER', 'pipeline') }}"
@@ -11,3 +20,19 @@ firehose:
       schema: silver
       threads: 2
       http_scheme: http
+    ci:
+      <<: *local
+    dev:
+      <<: *local
+      host: "{{ env_var('TRINO_HOST') }}"
+    prod:
+      type: trino
+      method: jwt
+      jwt_token: "{{ env_var('TRINO_JWT') }}"
+      user: pipeline
+      host: "{{ env_var('TRINO_HOST') }}"
+      port: "{{ env_var('TRINO_PORT', '443') | int }}"
+      database: lake
+      schema: silver
+      threads: 4
+      http_scheme: https

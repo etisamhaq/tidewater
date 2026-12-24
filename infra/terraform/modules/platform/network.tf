@@ -3,15 +3,16 @@ module "vpc" {
   version = "~> 5.16"
 
   name            = var.name
-  cidr            = "10.40.0.0/16"
+  cidr            = var.vpc_cidr
   azs             = slice(data.aws_availability_zones.available.names, 0, 3)
-  private_subnets = ["10.40.0.0/20", "10.40.16.0/20", "10.40.32.0/20"]
-  public_subnets  = ["10.40.128.0/24", "10.40.129.0/24", "10.40.130.0/24"]
+  private_subnets = [for i in range(3) : cidrsubnet(var.vpc_cidr, 4, i)]
+  public_subnets  = [for i in range(3) : cidrsubnet(var.vpc_cidr, 8, 128 + i)]
 
-  # One NAT gateway, not one per AZ: the only egress is the Jetstream socket
-  # and image pulls. Saves ~$65/month at the cost of AZ-level egress HA.
-  enable_nat_gateway = true
-  single_nat_gateway = true
+  # The only egress is the Jetstream socket and image pulls; dev and staging
+  # share one NAT gateway, prod can have one per AZ (var.single_nat_gateway).
+  enable_nat_gateway     = true
+  single_nat_gateway     = var.single_nat_gateway
+  one_nat_gateway_per_az = !var.single_nat_gateway
 }
 
 data "aws_availability_zones" "available" { state = "available" }
