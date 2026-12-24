@@ -127,6 +127,7 @@ jobs:
           file: ${{ matrix.file }}
           target: ${{ matrix.target }}
           load: true
+          no-cache-filters: base
           tags: ${{ env.IMAGE }}:${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
