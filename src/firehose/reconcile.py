@@ -45,6 +45,15 @@ def reconcile_day(s: Settings, day: date) -> dict:
     if len(snapshots) != 1:
         raise ReconciliationError(f"{day} was built from several snapshots: {snapshots}")
     snap = snapshots.pop()
+    alive = _rows(
+        conn, f'SELECT count(*) FROM lake.silver."events$snapshots" WHERE snapshot_id = {snap}'
+    )[0][0]
+    if not alive:
+        raise ReconciliationError(
+            f"snapshot {snap} that Spark read for {day} has expired (it is tagged for "
+            "6 h only, because it can hold erased rows); re-run spark_daily_rollup, "
+            "which recomputes the day at a fresh snapshot, then this check"
+        )
     trino_rows = _rows(
         conn,
         f"""WITH e AS (

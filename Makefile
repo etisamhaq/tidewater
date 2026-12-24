@@ -3,7 +3,7 @@ DBT := cd dbt && uv run dbt
 export AWS_REQUEST_CHECKSUM_CALCULATION := when_required
 
 
-.PHONY: up-batch test-dags up-stream trending
+.PHONY: up-batch test-dags up-stream trending catch-up
 .PHONY: help setup up down nuke status test test-integration lint fmt dbt-build \
         transform maintain erasure bench kind-up kind-down dashboard
 
@@ -62,6 +62,14 @@ test-dags:  ## Every Airflow DAG imports cleanly, inside the real Airflow image
 	  airflow-scheduler python -c \
 	  "from airflow.models import DagBag; b = DagBag('/opt/airflow/dags', include_examples=False); \
 	   assert not b.import_errors, b.import_errors; assert b.dags, 'no DAGs'; print(sorted(b.dags))"
+
+catch-up:  ## After an outage: run silver in bounded batches until it has all of bronze
+	@until uv run python -c "from firehose.erasure import connect, execute; from firehose.config import get_settings; \
+	  behind = execute(connect(get_settings()), \
+	    \"SELECT count(*) FROM lake.bronze.events WHERE ingested_at > (SELECT max(_ingested_at) FROM lake.silver.events)\")[0][0]; \
+	  print(f'{behind} bronze rows not yet in silver'); raise SystemExit(behind > 0)"; do \
+	  $(DBT) run --select silver --profiles-dir . --quiet || exit 1; cd ..; \
+	done
 
 dbt-build:  ## dbt models + data tests against local Trino
 	$(DBT) build --profiles-dir .

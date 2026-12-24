@@ -11,7 +11,9 @@ bytes.
 ## Decision
 **Policy.** A record delete erases that record. An account whose status becomes
 `deleted` or `takendown` has all of its content erased. `deactivated` and
-`suspended` are reversible and are only hidden (via `silver.accounts`). Delete
+`suspended` are reversible and are only hidden: a Trino row filter removes those
+accounts' rows for analysts, based on their status in `silver.accounts`
+(`infra/trino/build_rules.py`). Delete
 and account events are kept: they hold identifiers only and are the audit trail.
 
 **Logical erasure, < 15 min.** The erasure step runs inside every transform
@@ -23,8 +25,8 @@ last 2 hours are swept again, because an ingest rewind can re-deliver a create.
 **Physical erasure, < 24 h.** Hourly maintenance runs `OPTIMIZE` (rewrites
 files with their deletes applied), `expire_snapshots` and `remove_orphan_files`.
 Trino's minimum retention for both is 1 h in production (the default of 7 days
-would keep erased data reachable by time travel for a week). Kafka's raw topic
-keeps 23 h with hourly segments. The S3 bucket is not versioned (Terraform),
+would keep erased data reachable by time travel for a week). Kafka's raw,
+dead-letter and trending topics keep 23 h with hourly segments. The S3 bucket is not versioned (Terraform),
 because noncurrent versions would keep erased files.
 
 ## Evidence

@@ -12,7 +12,9 @@ with src as (
     where kind = 'commit'
       and collection = 'app.bsky.feed.post'
       and operation in ('create', 'update')
-      and {{ bronze_window() }}
+      and {{ bronze_window(
+            match="kind = 'commit' and collection = 'app.bsky.feed.post' and operation in ('create', 'update')",
+            max_rows=var('max_batch_rows') // 3) }}  {#- post rows carry the text: ~3x wider -#}
 )
 select
     {{ at_uri('did', "'app.bsky.feed.post'", 'rkey') }} as uri,
@@ -27,6 +29,7 @@ select
     json_extract_scalar(record_json, '$.reply.root.uri') as reply_root_uri,
     json_extract_scalar(record_json, '$.embed["$type"]') as embed_type,
     event_ts,
-    ingested_at as _ingested_at
+    ingested_at as _ingested_at,
+    cast(current_timestamp as timestamp(6) with time zone) as _processed_at  -- when this run read bronze (macros/incremental.sql)
 from src
 where rn = 1

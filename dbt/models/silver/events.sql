@@ -14,6 +14,7 @@ with src as (
 select
     event_id, did, time_us, event_ts, kind, operation, collection, rkey,
     account_active, account_status,
-    ingested_at as _ingested_at
+    ingested_at as _ingested_at,
+    cast(current_timestamp as timestamp(6) with time zone) as _processed_at  -- when this run read bronze (macros/incremental.sql)
 from src
 where rn = 1

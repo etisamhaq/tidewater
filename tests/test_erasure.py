@@ -15,60 +15,19 @@ The same is checked for an account deletion. The events use fake test DIDs.
 
 from __future__ import annotations
 
-import json
-import os
-import signal
-import subprocess
-import sys
 import time
 import uuid
-from pathlib import Path
 
 import pytest
-from confluent_kafka import Producer
 
 from firehose import erasure, maintenance
 from firehose.config import get_settings
 from tests import synthetic as syn
+from tests.stack import dbt as _dbt
+from tests.stack import produce as _produce
+from tests.stack import write_until as _write_until
 
 pytestmark = pytest.mark.integration
-ROOT = Path(__file__).resolve().parents[1]
-
-
-def _produce(s, events: list[dict]) -> None:
-    p = Producer({"bootstrap.servers": s.kafka_bootstrap, "enable.idempotence": True})
-    for ev in events:
-        p.produce(s.raw_topic, json.dumps(ev).encode(), key=ev["did"].encode())
-    assert p.flush(30) == 0
-
-
-def _write_until(s, predicate, timeout=120) -> None:
-    env = os.environ | {"WRITER_BATCH_SECONDS": "2", "METRICS_PORT": "29999"}
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "firehose.cli", "write"],
-        env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    try:
-        end = time.monotonic() + timeout
-        while time.monotonic() < end:
-            if predicate():
-                return
-            time.sleep(2)
-        raise TimeoutError("writer did not land the events")
-    finally:
-        proc.send_signal(signal.SIGTERM)
-        proc.wait(60)
-
-
-def _dbt(*args: str) -> None:
-    subprocess.run(
-        ["dbt", *args, "--profiles-dir", "."],
-        cwd=ROOT / "dbt",
-        check=True,
-        stdout=subprocess.DEVNULL,
-    )
 
 
 def _count(conn, sql: str) -> int:

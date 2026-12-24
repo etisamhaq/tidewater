@@ -159,3 +159,55 @@ def test_zombie_writer_is_fenced(live_topic, tmp_path):
     _assert_exactly_once(s, topic, table)
     fenced = sum(p.read_text().count("fenced, re-seeking") for p in logs)
     assert fenced > 0, "the two writers never collided, so fencing was not exercised"
+
+
+def test_expired_offsets_stop_the_writer(tmp_path):
+    # The writer is down while Kafka expires events it never committed. On
+    # restart it must refuse to run (OffsetGapError), not jump over the hole.
+    s = get_settings()
+    run = uuid.uuid4().hex[:8]
+    topic, table, parts = f"test.gap.{run}", f"test.gap_{run}", 2
+    admin = AdminClient({"bootstrap.servers": s.kafka_bootstrap})
+    admin.create_topics([NewTopic(topic, parts, 1)])[topic].result()
+    p = Producer({"bootstrap.servers": s.kafka_bootstrap, "enable.idempotence": True})
+    events = list(synthetic.stream(3000))
+    try:
+        for i, ev in enumerate(events[:2000]):
+            p.produce(topic, ev, key=str(i % 7).encode())
+        assert p.flush(30) == 0
+        proc = _writer(topic, table, f"g-{run}", seconds=120)
+        end = time.monotonic() + 90
+        while _progress(s, topic, table) < 2000 and time.monotonic() < end:
+            time.sleep(0.5)
+        proc.send_signal(signal.SIGTERM)
+        proc.wait(60)
+        before = committed_offsets(catalog(s).load_table(table), topic)
+        assert sum(before.values()) == 2000
+
+        # While it is down: more events arrive, then retention removes all of them.
+        for i, ev in enumerate(events[2000:]):
+            p.produce(topic, ev, key=str(i % 7).encode())
+        assert p.flush(30) == 0
+        c = Consumer({"bootstrap.servers": s.kafka_bootstrap, "group.id": "verify"})
+        high = {
+            q: c.get_watermark_offsets(TopicPartition(topic, q), timeout=10)[1]
+            for q in range(parts)
+        }
+        c.close()
+        for fut in admin.delete_records(
+            [TopicPartition(topic, q, high[q]) for q in range(parts)]
+        ).values():
+            fut.result()
+
+        log = tmp_path / "w.log"
+        with open(log, "w") as f:
+            proc = _writer(topic, table, f"g-{run}", seconds=60, log=f)
+            assert proc.wait(60) != 0, "writer must stop on an offset gap"
+        assert "OffsetGapError" in log.read_text()
+        after = committed_offsets(catalog(s).load_table(table), topic)
+        assert after == before, "nothing may be committed across the gap"
+    finally:
+        admin.delete_topics([topic])
+        cat = catalog(s)
+        if cat.table_exists(table):
+            cat.purge_table(table)

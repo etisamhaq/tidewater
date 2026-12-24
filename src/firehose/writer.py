@@ -41,13 +41,28 @@ class FencedError(RuntimeError):
     """The table moved past where this writer thought it was."""
 
 
-class OffsetRegressionError(RuntimeError):
+class OffsetIntegrityError(RuntimeError):
+    """Kafka's offsets disagree with the table's: stop, a human decides."""
+
+
+class OffsetRegressionError(OffsetIntegrityError):
     """Kafka no longer has the offsets the table says were committed.
 
     The topic was deleted and recreated, truncated, or lost data in an unclean
     leader election. Continuing would silently re-key the table onto a
     different history, so the writer stops and a human decides
     (docs/runbooks/writer.md#offset-regression).
+    """
+
+
+class OffsetGapError(OffsetIntegrityError):
+    """Events between the table's offset and the next one Kafka still has are gone.
+
+    Usually the writer was down longer than the topic's retention (23 h), so
+    Kafka expired events before they reached bronze. Left alone, the consumer's
+    `auto.offset.reset` would jump over them and the gap would be committed as
+    if nothing happened. The writer stops instead
+    (docs/runbooks/writer.md#offset-gap).
     """
 
 
@@ -101,13 +116,12 @@ class LakeWriter:
         stored = committed_offsets(self.table, self.topic)
         for tp in partitions:
             if tp.partition in stored:
-                _, high = consumer.get_watermark_offsets(tp, timeout=10)
-                if stored[tp.partition] > high:
-                    m.OFFSET_REGRESSIONS.inc()
-                    self._fatal = OffsetRegressionError(
-                        f"{self.topic}[{tp.partition}]: table committed up to "
-                        f"{stored[tp.partition]} but the topic ends at {high}"
-                    )
+                low, high = consumer.get_watermark_offsets(tp, timeout=10)
+                error = check_stored_offset(
+                    self.topic, tp.partition, stored[tp.partition], low, high
+                )
+                if error is not None:
+                    self._fatal = error
                     return
         for tp in partitions:
             self.expected[tp.partition] = stored.get(tp.partition)
@@ -136,20 +150,14 @@ class LakeWriter:
                 for msg in msgs:
                     if msg.error():
                         raise KafkaException(msg.error())
-                    expected = self.expected.get(msg.partition())
-                    if expected is not None and msg.offset() < expected:
-                        m.OFFSET_REGRESSIONS.inc()
-                        raise OffsetRegressionError(
-                            f"{self.topic}[{msg.partition()}]: got offset {msg.offset()} "
-                            f"below committed {expected}"
-                        )
+                    self._check_continuity(msg.partition(), msg.offset())
                     self._add(msg.value(), msg.partition(), msg.offset())
                 if self._due():
                     self.flush()
                 self._report_lag()
             self.flush()
-        except OffsetRegressionError:
-            self.batch = Batch()  # never commit across a regression
+        except OffsetIntegrityError:
+            self.batch = Batch()  # never commit across a regression or a gap
             raise
         finally:
             self.consumer.close()
@@ -157,6 +165,27 @@ class LakeWriter:
 
     def stop(self) -> None:
         self._stop = True
+
+    def _check_continuity(self, partition: int, offset: int) -> None:
+        """Each message must be exactly the next offset after the last one seen.
+
+        The raw topic is written by an idempotent (not transactional) producer,
+        so its offsets have no holes: any jump means events were lost.
+        """
+        nxt = self.batch.next_offsets.get(partition, self.expected.get(partition))
+        if nxt is None:
+            return  # partition the table has never committed: start wherever Kafka starts
+        if offset < nxt:
+            m.OFFSET_REGRESSIONS.inc()
+            raise OffsetRegressionError(
+                f"{self.topic}[{partition}]: got offset {offset}, expected {nxt}"
+            )
+        if offset > nxt:
+            m.OFFSET_GAPS.inc()
+            raise OffsetGapError(
+                f"{self.topic}[{partition}]: got offset {offset}, expected {nxt}: "
+                f"{offset - nxt} events are missing"
+            )
 
     def _add(self, value: bytes, partition: int, offset: int) -> None:
         now = datetime.now(UTC)
@@ -262,6 +291,24 @@ class LakeWriter:
                 continue
             done = self.expected.get(tp.partition) or 0
             m.CONSUMER_LAG.labels(partition=str(tp.partition)).set(max(high - done, 0))
+
+
+def check_stored_offset(
+    topic: str, partition: int, stored: int, low: int, high: int
+) -> OffsetIntegrityError | None:
+    """Compare the table's next offset with what Kafka still holds [low, high)."""
+    if stored > high:
+        m.OFFSET_REGRESSIONS.inc()
+        return OffsetRegressionError(
+            f"{topic}[{partition}]: table committed up to {stored} but the topic ends at {high}"
+        )
+    if stored < low:
+        m.OFFSET_GAPS.inc()
+        return OffsetGapError(
+            f"{topic}[{partition}]: table needs offset {stored} but Kafka starts at {low}: "
+            f"{low - stored} events expired before reaching bronze"
+        )
+    return None
 
 
 def _with_table(s: Settings, table: str) -> Settings:

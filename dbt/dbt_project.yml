@@ -11,7 +11,21 @@ vars:
   # commit batches up to WRITER_BATCH_SECONDS late, and parallel writers can
   # commit out of order, so a strict ">" watermark would skip rows. Merges are
   # keyed, so re-reading is idempotent. See docs/adr/0004-incremental-models.md.
-  lookback_minutes: 15
+  lookback_minutes: 5
+  # Most new bronze rows a silver model processes in one run, on top of the
+  # lookback (~225k rows at live rates). See macros/incremental.sql. Sized for
+  # the local Trino (450 MB per query); live traffic is ~75k rows per 5-minute
+  # run, so a backlog drains ~2x faster than real time here. Raise it with
+  # Trino's memory (dbt --vars '{max_batch_rows: ...}').
+  max_batch_rows: 150000
+  # Days of history kept in bronze.events and silver.events (the event logs).
+  # Enforced by firehose.maintenance (RETENTION_DAYS); tests that compare the
+  # two logs only look inside this window. tests/test_retention.py keeps the
+  # two values equal.
+  event_log_retention_days: 30
+  # Hours of bronze below silver's watermark that bronze_reconciles_with_silver
+  # compares on every run (a full sweep of the lake is a daily job).
+  reconcile_window_hours: 2
 
 models:
   firehose:

@@ -41,21 +41,44 @@ TBLPROPERTIES ('format-version' = '2', 'write.parquet.compression-codec' = 'zstd
 """
 
 
-def latest_snapshot(spark: SparkSession, table: str) -> int:
-    row = (
-        spark.table(f"{table}.snapshots")
-        .orderBy(F.col("committed_at").desc())
-        .select("snapshot_id")
-        .first()
-    )
+# How long the input snapshot is kept for re-checking (reconciliation, a manual
+# re-run of it). Bounded because a tagged snapshot keeps erased rows readable by
+# time travel: 6 h plus hourly maintenance stays well inside the 24 h
+# physical-erasure target (ADR 0005).
+TAG_RETAIN_HOURS = 6
+
+
+def current_snapshot(spark: SparkSession, table: str) -> int:
+    """The snapshot the table's main branch points at.
+
+    Not the most recently committed snapshot: after a rollback those differ, and
+    the current one is what every other reader sees.
+    """
+    row = spark.table(f"{table}.refs").where("name = 'main'").select("snapshot_id").first()
     if row is None:
-        raise RuntimeError(f"{table} has no snapshots")
+        raise RuntimeError(f"{table} has no current snapshot")
     return int(row.snapshot_id)
+
+
+def tag_name(day: date) -> str:
+    return f"daily_rollup_{day:%Y%m%d}"
+
+
+def pin_snapshot(spark: SparkSession, table: str, day: date, snapshot_id: int) -> None:
+    """Tag the input so hourly snapshot expiry cannot remove it before it is re-checked."""
+    spark.sql(
+        f"ALTER TABLE {table} CREATE OR REPLACE TAG `{tag_name(day)}` "
+        f"AS OF VERSION {snapshot_id} RETAIN {TAG_RETAIN_HOURS} HOURS"
+    )
 
 
 def rollup(events: DataFrame, day: date, snapshot_id: int) -> DataFrame:
     """Per (collection, operation) plus one '*' total row for the day."""
-    day_events = events.where(F.to_date("event_ts") == F.lit(day)).select(
+    # A range on event_ts (not to_date(event_ts) = day) so Iceberg prunes to the
+    # day's partition instead of reading the whole table.
+    start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+    in_day = (F.col("event_ts") >= F.lit(start)) & (F.col("event_ts") < F.lit(start + timedelta(1)))
+    day_events = events.where(in_day).select(
         F.coalesce("collection", F.lit("(none)")).alias("collection"),
         F.coalesce("operation", F.lit("(none)")).alias("operation"),
         "did",
@@ -97,7 +120,8 @@ def main() -> None:
     spark = SparkSession.builder.appName(f"daily_rollup_{args.day}").getOrCreate()
     spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.gold")
     spark.sql(DDL)
-    snapshot_id = latest_snapshot(spark, SOURCE)
+    snapshot_id = current_snapshot(spark, SOURCE)
+    pin_snapshot(spark, SOURCE, args.day, snapshot_id)
     events = spark.read.option("snapshot-id", snapshot_id).table(SOURCE)
     out = rollup(events, args.day, snapshot_id).cache()
     rows = out.count()
