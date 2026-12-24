@@ -1,53 +1,267 @@
+# Every column carries meta.pii: identifier (DIDs, at:// URIs, anything linkable to
+# an account), content (user-authored text or its hash) or none.
+# scripts/check_pii.py fails CI on an unclassified column, and on an identifier or
+# content column an analyst could read unmasked (infra/trino/build_rules.py).
 version: 2
-
-x-record-columns: &record_columns
-  - name: uri
-    data_tests: [unique, not_null]
-  - name: did
-    data_tests: [not_null]
-    meta: { pii: identifier }
-  - name: event_ts
-    data_tests: [not_null]
-
 models:
-  - name: events
-    description: Deduplicated event log without payloads. One row per event_id.
-    columns:
-      - name: event_id
-        data_tests: [unique, not_null]
-      - name: did
-        data_tests: [not_null]
-        meta: { pii: identifier }
-      - name: kind
-        data_tests:
-          - accepted_values: { arguments: { values: ["commit", "account", "identity"] } }
-      - name: operation
-        data_tests:
-          - accepted_values: { arguments: { values: ["create", "update", "delete"] } }
-
-  - name: posts
-    description: Current posts. Contains user text, masked for the analyst role.
-    meta: { contains_pii: true }
-    columns:
-      - name: uri
-        data_tests: [unique, not_null]
-      - name: did
-        data_tests: [not_null]
-        meta: { pii: identifier }
-      - name: event_ts
-        data_tests: [not_null]
-      - name: text
-        meta: { pii: content }
-      - name: primary_lang
-        data_tests: [not_null]
-  - name: likes
-    columns: *record_columns
-  - name: reposts
-    columns: *record_columns
-  - name: follows
-    columns: *record_columns
-
-  - name: accounts
-    columns:
-      - name: did
-        data_tests: [unique, not_null]
+- name: events
+  description: Deduplicated event log without payloads. One row per event_id.
+  columns:
+  - name: event_id
+    description: 'Unkeyed hash that includes the DID: linkable to an account, so an identifier.'
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: did
+    data_tests:
+    - not_null
+    meta:
+      pii: identifier
+  - name: time_us
+    meta:
+      pii: none
+  - name: event_ts
+    meta:
+      pii: none
+  - name: kind
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - commit
+          - account
+          - identity
+    meta:
+      pii: none
+  - name: operation
+    data_tests:
+    - accepted_values:
+        arguments:
+          values:
+          - create
+          - update
+          - delete
+    meta:
+      pii: none
+  - name: collection
+    meta:
+      pii: none
+  - name: rkey
+    description: Record key; identifies nothing without the DID.
+    meta:
+      pii: none
+  - name: account_active
+    meta:
+      pii: none
+  - name: account_status
+    meta:
+      pii: none
+  - name: _ingested_at
+    meta:
+      pii: none
+  - name: _processed_at
+    meta:
+      pii: none
+- name: posts
+  description: Current posts. Contains user text, masked for the analyst role.
+  meta:
+    contains_pii: true
+  columns:
+  - name: uri
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: did
+    data_tests:
+    - not_null
+    meta:
+      pii: identifier
+  - name: rkey
+    meta:
+      pii: none
+  - name: cid
+    description: 'Content hash: confirms whether a known text was posted.'
+    meta:
+      pii: content
+  - name: created_at
+    meta:
+      pii: none
+  - name: text
+    meta:
+      pii: content
+  - name: text_length
+    meta:
+      pii: none
+  - name: primary_lang
+    data_tests:
+    - not_null
+    meta:
+      pii: none
+  - name: reply_parent_uri
+    meta:
+      pii: identifier
+  - name: reply_root_uri
+    meta:
+      pii: identifier
+  - name: embed_type
+    meta:
+      pii: none
+  - name: event_ts
+    data_tests:
+    - not_null
+    meta:
+      pii: none
+  - name: _ingested_at
+    meta:
+      pii: none
+  - name: _processed_at
+    meta:
+      pii: none
+- name: likes
+  columns:
+  - name: uri
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: did
+    data_tests:
+    - not_null
+    meta:
+      pii: identifier
+  - name: rkey
+    meta:
+      pii: none
+  - name: subject_uri
+    description: The liked or reposted post.
+    meta:
+      pii: identifier
+  - name: subject_did
+    description: Its author.
+    meta:
+      pii: identifier
+  - name: created_at
+    description: Client-supplied creation time from the record.
+    meta:
+      pii: none
+  - name: event_ts
+    description: When the event happened (Jetstream time).
+    data_tests: &id001
+    - not_null
+    meta:
+      pii: none
+  - name: _ingested_at
+    description: When bronze received it.
+    meta:
+      pii: none
+  - name: _processed_at
+    description: When this row was last merged.
+    meta:
+      pii: none
+- name: reposts
+  columns:
+  - name: uri
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: did
+    data_tests:
+    - not_null
+    meta:
+      pii: identifier
+  - name: rkey
+    meta:
+      pii: none
+  - name: subject_uri
+    description: The liked or reposted post.
+    meta:
+      pii: identifier
+  - name: subject_did
+    description: Its author.
+    meta:
+      pii: identifier
+  - name: created_at
+    description: Client-supplied creation time from the record.
+    meta:
+      pii: none
+  - name: event_ts
+    description: When the event happened (Jetstream time).
+    data_tests: *id001
+    meta:
+      pii: none
+  - name: _ingested_at
+    description: When bronze received it.
+    meta:
+      pii: none
+  - name: _processed_at
+    description: When this row was last merged.
+    meta:
+      pii: none
+- name: follows
+  columns:
+  - name: uri
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: did
+    data_tests:
+    - not_null
+    meta:
+      pii: identifier
+  - name: rkey
+    meta:
+      pii: none
+  - name: subject_did
+    description: The followed account.
+    meta:
+      pii: identifier
+  - name: created_at
+    description: Client-supplied creation time from the record.
+    meta:
+      pii: none
+  - name: event_ts
+    description: When the event happened (Jetstream time).
+    data_tests: *id001
+    meta:
+      pii: none
+  - name: _ingested_at
+    description: When bronze received it.
+    meta:
+      pii: none
+  - name: _processed_at
+    description: When this row was last merged.
+    meta:
+      pii: none
+- name: accounts
+  description: Latest status per account; drives the analyst row filter.
+  columns:
+  - name: did
+    data_tests:
+    - unique
+    - not_null
+    meta:
+      pii: identifier
+  - name: active
+    meta:
+      pii: none
+  - name: status
+    meta:
+      pii: none
+  - name: status_changed_at
+    meta:
+      pii: none
+  - name: _ingested_at
+    meta:
+      pii: none
+  - name: _processed_at
+    meta:
+      pii: none

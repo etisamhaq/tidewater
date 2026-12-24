@@ -30,6 +30,8 @@ jobs:
       - name: dbt parses
         working-directory: dbt
         run: uv run dbt parse --profiles-dir .
+      - name: Every column is classified; personal columns are masked for analysts
+        run: uv run python scripts/check_pii.py
       - name: Dagster definitions load
         working-directory: orchestration
         env: { DAGSTER_HOME: /tmp/dagster }
@@ -86,6 +88,10 @@ jobs:
         working-directory: dbt
         env: { DBT_TARGET: ci }
         run: uv run dbt build --profiles-dir .
+      - name: Every column of the built tables is classified
+        working-directory: dbt
+        env: { DBT_TARGET: ci }
+        run: uv run dbt docs generate --profiles-dir . && uv run python ../scripts/check_pii.py --catalog
       - if: failure()
         run: |
           docker compose ps -a
