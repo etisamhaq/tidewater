@@ -1,0 +1,20 @@
+# The pipeline in prod: ingest, writer, Dagster, lake metrics, Trino.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: firehose-prod
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: firehose
+  source:
+    repoURL: https://github.com/etisamhaq/tidewater.git
+    targetRevision: main
+    path: k8s/overlays/aws-prod
+  destination: { server: https://kubernetes.default.svc, namespace: firehose }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true]
+    retry:
+      limit: 5
+      backoff: { duration: 30s, factor: 2, maxDuration: 10m }

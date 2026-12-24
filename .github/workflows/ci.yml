@@ -169,6 +169,27 @@ jobs:
           cosign sign --yes "${{ steps.push.outputs.digest }}"
           cosign attest --yes --type spdxjson --predicate sbom-${{ matrix.name }}.spdx.json "${{ steps.push.outputs.digest }}"
 
+  promote-dev:
+    # Continuous delivery to dev: after every green build of main, point the
+    # dev overlay at this commit's images. Argo CD in the dev cluster syncs it.
+    # Staging and prod move only through promotion PRs (scripts/promote.py).
+    # The commit is made with GITHUB_TOKEN, which does not trigger another run.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: [images, integration, security, airflow-dags, manifests]
+    runs-on: ubuntu-24.04
+    permissions: { contents: write }
+    concurrency: { group: promote-dev, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set dev's image tags to this commit
+        run: |
+          python3 scripts/promote.py --to dev --sha "${{ github.sha }}"
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Deploy ${GITHUB_SHA::7} to dev"
+          git pull --rebase origin main && git push origin HEAD:main
+
   manifests:
     runs-on: ubuntu-24.04
     steps:
@@ -179,11 +200,16 @@ jobs:
           for overlay in k8s/overlays/*; do
             kubectl kustomize "$overlay" | ./kubeconform -strict -summary -ignore-missing-schemas
           done
+          ./kubeconform -strict -summary -ignore-missing-schemas k8s/argocd/project.yaml k8s/argocd/root-*.yaml k8s/argocd/apps
       - uses: hashicorp/setup-terraform@v3
-        with: { terraform_version: "1.9.8" }
-      - name: Terraform format and validate
+        with: { terraform_version: "1.10.5" }
+      - name: Terraform format and validate (every environment)
         working-directory: infra/terraform
         run: |
           terraform fmt -check -recursive
-          terraform init -backend=false
-          terraform validate
+          for root in bootstrap envs/dev envs/staging envs/prod; do
+            echo "::group::$root"
+            terraform -chdir="$root" init -backend=false -input=false
+            terraform -chdir="$root" validate
+            echo "::endgroup::"
+          done

@@ -1,0 +1,34 @@
+# AWS dev. Deployed automatically: CI's promote job sets the tags here after every green build of main.
+# The REPLACE_WITH values are this environment's Terraform outputs
+# (terraform -chdir=infra/terraform/envs/dev output).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: firehose
+resources:
+  - ../../aws
+images:
+  - name: firehose-app
+    newName: ghcr.io/etisamhaq/tidewater/runtime
+    newTag: GIT_SHA
+  - name: firehose-orchestration
+    newName: ghcr.io/etisamhaq/tidewater/orchestration
+    newTag: GIT_SHA
+configMapGenerator:
+  - name: firehose-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT=dev
+      - KAFKA_BOOTSTRAP=REPLACE_WITH_dev_msk_bootstrap
+      - LAKE_BUCKET=REPLACE_WITH_dev_lake_bucket
+patches:
+  - target: { kind: ServiceAccount, name: firehose }
+    patch: |
+      - op: replace
+        path: /metadata/annotations/eks.amazonaws.com~1role-arn
+        value: REPLACE_WITH_dev_pipeline_role_arn
+  # dev runs one writer: cheaper, and the fencing path is exercised in CI.
+  - target: { kind: Deployment, name: writer }
+    patch: |
+      - op: replace
+        path: /spec/replicas
+        value: 1

@@ -1,0 +1,15 @@
+# App of apps for prod: manages every Application in apps/prod.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root-prod
+  namespace: argocd
+spec:
+  project: firehose
+  source:
+    repoURL: https://github.com/etisamhaq/tidewater.git
+    targetRevision: main
+    path: k8s/argocd/apps/prod
+  destination: { server: https://kubernetes.default.svc, namespace: argocd }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

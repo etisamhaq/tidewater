@@ -1,0 +1,18 @@
+# The apps may deploy only from this repository, only into these namespaces,
+# and may not create cluster-scoped objects other than namespaces.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: firehose
+  namespace: argocd
+spec:
+  description: Tidewater data platform
+  sourceRepos:
+    - https://github.com/etisamhaq/tidewater.git
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: firehose }
+    - { server: https://kubernetes.default.svc, namespace: argocd }
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace }
+  namespaceResourceWhitelist:
+    - { group: "*", kind: "*" }
