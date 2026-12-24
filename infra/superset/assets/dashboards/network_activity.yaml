@@ -1,0 +1,102 @@
+dashboard_title: Network activity
+description: null
+css: ''
+slug: network-activity
+certified_by: ''
+certification_details: ''
+published: true
+uuid: f733f5fd-0e31-540a-8f9c-cde632d60e7c
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID:
+    type: ROOT
+    id: ROOT_ID
+    children:
+    - GRID_ID
+  GRID_ID:
+    type: GRID
+    id: GRID_ID
+    children:
+    - ROW-0
+    - ROW-1
+    parents:
+    - ROOT_ID
+  HEADER_ID:
+    id: HEADER_ID
+    type: HEADER
+    meta:
+      text: Network activity
+  ROW-0:
+    type: ROW
+    id: ROW-0
+    children:
+    - CHART-0
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-0:
+    type: CHART
+    id: CHART-0
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    meta:
+      width: 12
+      height: 50
+      chartId: 1
+      uuid: 953ec428-ad28-55ff-af51-9eec7ef3ea0a
+      sliceName: Events per hour by record type
+  ROW-1:
+    type: ROW
+    id: ROW-1
+    children:
+    - CHART-1
+    - CHART-2
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-1:
+    type: CHART
+    id: CHART-1
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-1
+    meta:
+      width: 6
+      height: 50
+      chartId: 2
+      uuid: 2a259423-09f2-5a29-a6c4-d7ed56b666a7
+      sliceName: Posts per day by language
+  CHART-2:
+    type: CHART
+    id: CHART-2
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-1
+    meta:
+      width: 6
+      height: 50
+      chartId: 3
+      uuid: eae2d3bf-ed81-591d-83a5-52d6eacc9188
+      sliceName: Record types seen
+metadata:
+  color_scheme: ''
+  refresh_frequency: 300
+  expanded_slices: {}
+  label_colors: {}
+  timed_refresh_immune_slices: []
+  cross_filters_enabled: true
+  default_filters: '{}'
+  chart_configuration: {}
+  native_filter_configuration: []
+version: 1.0.0

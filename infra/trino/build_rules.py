@@ -58,7 +58,10 @@ def hide_accounts(col: str = "did") -> dict:
 # a new table with identifiers cannot leak before it has masks here.
 ANALYST_TABLES = {
     ("gold", "post_engagement_7d"): (None, [pseudonym("post_uri")]),
-    ("gold", "activity_hourly|collections_seen|language_daily|erasure_sla_daily|dim_date"): (
+    (
+        "gold",
+        "activity_hourly|collections_seen|language_daily|erasure_sla_daily|dim_date|daily_rollup",
+    ): (
         None,
         [],
     ),
@@ -134,6 +137,16 @@ def rules() -> dict:
         # /metrics (OpenMetrics) and the other management endpoints. Prometheus
         # scrapes as "monitoring", which can read no data at all.
         "system_information": [{"user": "admin|monitoring", "allow": ["read"]}],
+        # Superset authenticates as itself and runs each query as the person
+        # who asked (user impersonation), never as a service identity. Applies
+        # where Trino authenticates (AWS); locally there is no principal.
+        "impersonation": [
+            {
+                "original_user": "superset",
+                "new_user": "(?!(admin|pipeline|monitoring|superset)$).+",
+                "allow": True,
+            },
+        ],
     }
 
 

@@ -1,0 +1,77 @@
+dashboard_title: Governance
+description: null
+css: ''
+slug: governance
+certified_by: ''
+certification_details: ''
+published: true
+uuid: 26c52320-4bab-552b-a055-9692f2e8da24
+position:
+  DASHBOARD_VERSION_KEY: v2
+  ROOT_ID:
+    type: ROOT
+    id: ROOT_ID
+    children:
+    - GRID_ID
+  GRID_ID:
+    type: GRID
+    id: GRID_ID
+    children:
+    - ROW-0
+    parents:
+    - ROOT_ID
+  HEADER_ID:
+    id: HEADER_ID
+    type: HEADER
+    meta:
+      text: Governance
+  ROW-0:
+    type: ROW
+    id: ROW-0
+    children:
+    - CHART-0
+    - CHART-1
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    meta:
+      background: BACKGROUND_TRANSPARENT
+  CHART-0:
+    type: CHART
+    id: CHART-0
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    meta:
+      width: 8
+      height: 50
+      chartId: 1
+      uuid: b726fedc-024a-505b-b520-159e0c0005b9
+      sliceName: Erasure latency, p95 seconds per day
+  CHART-1:
+    type: CHART
+    id: CHART-1
+    children: []
+    parents:
+    - ROOT_ID
+    - GRID_ID
+    - ROW-0
+    meta:
+      width: 4
+      height: 50
+      chartId: 2
+      uuid: 342bbb0b-5175-5b93-b1f4-e84994e30164
+      sliceName: Erasure SLO breaches (over 15 minutes), last 30 days
+metadata:
+  color_scheme: ''
+  refresh_frequency: 300
+  expanded_slices: {}
+  label_colors: {}
+  timed_refresh_immune_slices: []
+  cross_filters_enabled: true
+  default_filters: '{}'
+  chart_configuration: {}
+  native_filter_configuration: []
+version: 1.0.0

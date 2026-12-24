@@ -1,0 +1,37 @@
+slice_name: Distinct actors per day (exact, Spark)
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_line
+params:
+  viz_type: echarts_timeseries_line
+  x_axis: day
+  time_grain_sqla: P1D
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: distinct_actors
+    aggregate: MAX
+    label: MAX(distinct_actors)
+  groupby: []
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: Last quarter
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: collection
+    operator: ==
+    comparator: '*'
+  series_limit: 10
+  row_limit: 10000
+  show_legend: true
+  rich_tooltip: true
+  datasource: 89d275d4-1d4b-589f-a1a7-aaeb822754e2__table
+query_context: null
+cache_timeout: null
+uuid: 7a84bdf2-aa34-50b7-81f8-5837ec2164a3
+version: 1.0.0
+dataset_uuid: 89d275d4-1d4b-589f-a1a7-aaeb822754e2

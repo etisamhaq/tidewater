@@ -60,5 +60,8 @@ known-first-party = ["firehose"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["integration: needs the docker compose stack running"]
-addopts = "-m 'not integration'"
+markers = [
+  "integration: needs the docker compose stack running",
+  "bi: needs the Superset profile running, after the integration tests",
+]
+addopts = "-m 'not integration and not bi'"

@@ -1,0 +1,31 @@
+slice_name: Likes and reposts per day
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  x_axis: event_ts
+  time_grain_sqla: P1D
+  metrics:
+  - expressionType: SQL
+    sqlExpression: COUNT(*)
+    label: count
+  groupby:
+  - engagement_type
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: event_ts
+    operator: TEMPORAL_RANGE
+    comparator: Last month
+  series_limit: 10
+  row_limit: 10000
+  show_legend: true
+  rich_tooltip: true
+  datasource: 5beea09f-2f12-57ea-a3be-f082cc5a39da__table
+query_context: null
+cache_timeout: null
+uuid: 37175c1a-ac47-553f-977b-6ec693b8eb1e
+version: 1.0.0
+dataset_uuid: 5beea09f-2f12-57ea-a3be-f082cc5a39da

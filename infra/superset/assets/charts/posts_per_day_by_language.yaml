@@ -1,0 +1,33 @@
+slice_name: Posts per day by language
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_bar
+params:
+  viz_type: echarts_timeseries_bar
+  x_axis: day
+  time_grain_sqla: P1D
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: posts
+    aggregate: SUM
+    label: SUM(posts)
+  groupby:
+  - primary_lang
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: Last month
+  series_limit: 10
+  row_limit: 10000
+  show_legend: true
+  rich_tooltip: true
+  datasource: f62a69f2-50aa-5df2-8711-aaa4e57fdb44__table
+query_context: null
+cache_timeout: null
+uuid: 2a259423-09f2-5a29-a6c4-d7ed56b666a7
+version: 1.0.0
+dataset_uuid: f62a69f2-50aa-5df2-8711-aaa4e57fdb44

@@ -65,7 +65,7 @@
       "group": "analysts",
       "catalog": "lake",
       "schema": "gold",
-      "table": "activity_hourly|collections_seen|language_daily|erasure_sla_daily|dim_date",
+      "table": "activity_hourly|collections_seen|language_daily|erasure_sla_daily|dim_date|daily_rollup",
       "privileges": [
         "SELECT"
       ]
@@ -323,6 +323,13 @@
       "allow": [
         "read"
       ]
+    }
+  ],
+  "impersonation": [
+    {
+      "original_user": "superset",
+      "new_user": "(?!(admin|pipeline|monitoring|superset)$).+",
+      "allow": true
     }
   ]
 }

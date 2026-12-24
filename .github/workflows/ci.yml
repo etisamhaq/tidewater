@@ -45,6 +45,8 @@ jobs:
           docker run --rm -v "$PWD/infra/prometheus:/etc/prometheus:ro" --entrypoint promtool prom/prometheus:v3.4.1 check config /etc/prometheus/prometheus.yml
           docker run --rm -v "$PWD/infra/prometheus:/p:ro" --entrypoint promtool prom/prometheus:v3.4.1 test rules /p/alerts_test.yml /p/slo_rules_test.yml
           docker run --rm -v "$PWD/infra/alertmanager:/a:ro" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml
+      - name: Superset dashboards are generated from source (columns from the dbt contracts)
+        run: uv run python infra/superset/build_assets.py && git diff --exit-code infra/superset/assets
       - name: Trino access rules are generated from source
         run: python infra/trino/build_rules.py && git diff --exit-code infra/trino/etc/rules.json k8s/platform/trino/rules.json
       - name: Trino settings are the same in Compose and Kubernetes
@@ -100,11 +102,18 @@ jobs:
         working-directory: dbt
         env: { DBT_TARGET: ci }
         run: uv run dbt docs generate --profiles-dir . && uv run python ../scripts/check_pii.py --catalog
+      - name: Start Superset (dashboards from Git)
+        run: |
+          docker compose --profile bi up -d --wait --no-deps superset-db superset-redis
+          docker compose --profile bi run --rm --no-deps superset-init
+          docker compose --profile bi up -d --wait --no-deps superset
+      - name: Superset queries run as the logged-in user
+        run: uv run pytest -m bi -q
       - if: failure()
         run: |
-          docker compose ps -a
-          for c in $(docker compose ps -aq); do docker inspect --format '{{.Name}} {{json .State.Health}}' "$c"; done
-          docker compose logs --tail 200
+          docker compose --profile bi ps -a
+          for c in $(docker compose --profile bi ps -aq); do docker inspect --format '{{.Name}} {{json .State.Health}}' "$c"; done
+          docker compose --profile bi logs --tail 200
 
   images:
     # All five images: built on every PR, scanned, and on main pushed with an

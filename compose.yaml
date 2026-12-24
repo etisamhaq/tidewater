@@ -10,6 +10,20 @@ x-app: &app
   env_file: .env.example
   networks: [lake]
 
+x-superset: &superset
+  build: { context: ., dockerfile: docker/superset.Dockerfile }
+  image: firehose-superset:dev
+  profiles: [bi]
+  restart: unless-stopped
+  environment:
+    SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY:-local-only-not-a-secret}
+    SUPERSET_DATABASE_URI: postgresql+psycopg2://superset:superset@superset-db:5432/superset
+    SUPERSET_REDIS_URL: redis://superset-redis:6379/0
+    SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD:-admin}
+    SUPERSET_ANALYST_PASSWORD: ${SUPERSET_ANALYST_PASSWORD:-analyst}
+  mem_limit: 1536m
+  networks: [lake]
+
 x-flink: &flink
   build: { context: ., dockerfile: docker/flink.Dockerfile }
   image: firehose-flink:dev
@@ -297,6 +311,49 @@ services:
     mem_limit: 256m
     networks: [lake]
 
+  # ---------- BI: Superset (profile "bi") ----------
+  # Dashboards as code (infra/superset); queries run in Trino as the logged-in
+  # user, so masks and row filters apply per person.
+  superset-db:
+    image: postgres:16.6
+    profiles: [bi]
+    restart: unless-stopped
+    environment: { POSTGRES_DB: superset, POSTGRES_USER: superset, POSTGRES_PASSWORD: superset }
+    volumes: [superset-db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U superset -d superset"]
+      interval: 5s
+      retries: 30
+    mem_limit: 256m
+    networks: [lake]
+
+  superset-redis:
+    image: redis:7.4.2-alpine
+    profiles: [bi]
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    mem_limit: 192m
+    networks: [lake]
+
+  superset-init:
+    <<: *superset
+    command: ["/app/firehose/bootstrap.sh"]
+    restart: "no"
+    depends_on:
+      superset-db: { condition: service_healthy }
+      superset-redis: { condition: service_started }
+
+  superset:
+    <<: *superset
+    ports: ["127.0.0.1:8088:8088"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8088/health"]
+      interval: 10s
+      retries: 30
+    depends_on:
+      superset-init: { condition: service_completed_successfully }
+      trino: { condition: service_started }
+
   # ---------- real-time: Flink (profile "stream") ----------
   flink-jobmanager:
     <<: *flink
@@ -338,6 +395,7 @@ volumes:
   prometheus-data:
   loki-data:
   flink-checkpoints:
+  superset-db:
 
 networks:
   lake:

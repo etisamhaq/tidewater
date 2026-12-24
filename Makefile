@@ -3,7 +3,7 @@ DBT := cd dbt && uv run dbt
 export AWS_REQUEST_CHECKSUM_CALCULATION := when_required
 
 
-.PHONY: daily-batch up-stream trending catch-up promote gameday
+.PHONY: daily-batch up-bi up-stream trending catch-up promote gameday
 .PHONY: help setup up down nuke status test test-integration lint fmt dbt-build \
         transform maintain erasure bench kind-up kind-down dashboard
 
@@ -16,6 +16,9 @@ setup:  ## Install Python deps (uv) for dev, orchestration and the Spark job
 up:  ## Build images and start the whole stack (live ingest begins immediately)
 	docker compose up -d --build
 
+up-bi:  ## Also start Superset (http://localhost:8088, admin/admin or analyst/analyst)
+	docker compose --profile bi up -d --build
+
 up-stream:  ## Also start Flink + the trending-posts job (UI :8091)
 	docker compose --profile stream up -d --build
 
@@ -23,7 +26,7 @@ trending:  ## Latest committed window from the Flink job
 	uv run firehose trending
 
 down:  ## Stop the stack, keep data
-	docker compose --profile stream down
+	docker compose --profile bi --profile stream down
 
 nuke:  ## Stop the stack and DELETE all data volumes
 	docker compose down -v

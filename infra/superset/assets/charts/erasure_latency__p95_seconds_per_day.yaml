@@ -1,0 +1,33 @@
+slice_name: Erasure latency, p95 seconds per day
+description: null
+certified_by: null
+certification_details: null
+viz_type: echarts_timeseries_line
+params:
+  viz_type: echarts_timeseries_line
+  x_axis: day
+  time_grain_sqla: P1D
+  metrics:
+  - expressionType: SIMPLE
+    column:
+      column_name: p95_seconds
+    aggregate: MAX
+    label: MAX(p95_seconds)
+  groupby:
+  - scope
+  adhoc_filters:
+  - clause: WHERE
+    expressionType: SIMPLE
+    subject: day
+    operator: TEMPORAL_RANGE
+    comparator: Last quarter
+  series_limit: 10
+  row_limit: 10000
+  show_legend: true
+  rich_tooltip: true
+  datasource: 155ed305-988d-51f9-ac7b-ffb2312e504c__table
+query_context: null
+cache_timeout: null
+uuid: b726fedc-024a-505b-b520-159e0c0005b9
+version: 1.0.0
+dataset_uuid: 155ed305-988d-51f9-ac7b-ffb2312e504c
