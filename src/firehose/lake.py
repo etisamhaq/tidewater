@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import secrets
 
 import boto3
 import pyarrow as pa
@@ -193,6 +195,33 @@ def ensure_governance(cat: Catalog) -> None:
             log.info("created %s", name)
         except TableAlreadyExistsError:
             pass
+    ensure_pseudonym_key(cat)
+
+
+PSEUDONYM_KEY_TABLE = "governance.pseudonym_key"
+
+
+def ensure_pseudonym_key(cat: Catalog) -> None:
+    """Secret key for the analyst-facing identifier masks (Trino rules.json).
+
+    Masks are keyed HMACs, not plain hashes: DIDs are public, so an unkeyed
+    hash can be reversed by hashing a list of known DIDs. The key lives in a
+    governance table the analyst role cannot read. PSEUDONYM_KEY (hex) sets it
+    from a secret store; otherwise a random key is generated once. Changing the
+    key changes every pseudonym, so analysts' saved joins across the change break.
+    """
+    schema = pa.schema([pa.field("key_hex", pa.string(), nullable=False)])
+    try:
+        table = cat.create_table(PSEUDONYM_KEY_TABLE, schema=_assign_ids(schema))
+        log.info("created %s", PSEUDONYM_KEY_TABLE)
+    except TableAlreadyExistsError:
+        table = cat.load_table(PSEUDONYM_KEY_TABLE)
+    if table.scan(limit=1).to_arrow().num_rows:
+        return
+    key = os.environ.get("PSEUDONYM_KEY") or secrets.token_hex(32)
+    bytes.fromhex(key)  # fail early on a malformed secret
+    table.append(pa.Table.from_pylist([{"key_hex": key}], schema=schema))
+    log.info("stored pseudonym key in %s", PSEUDONYM_KEY_TABLE)
 
 
 def committed_offsets(table: Table, topic: str) -> dict[int, int]:
