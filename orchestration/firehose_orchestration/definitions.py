@@ -9,8 +9,11 @@ The erasure asset is wired *between* silver and gold through dbt's source
 lineage, so gold never builds from rows that a pending delete should remove.
 """
 
+import json
 import os
+import urllib.request
 from collections.abc import Mapping
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -23,16 +26,19 @@ from dagster import (
     AssetSelection,
     AssetSpec,
     DefaultScheduleStatus,
+    DefaultSensorStatus,
     Definitions,
     MaterializeResult,
     MetadataValue,
     RetryPolicy,
+    RunFailureSensorContext,
     ScheduleDefinition,
     asset,
     asset_check,
     define_asset_job,
     job,
     op,
+    run_failure_sensor,
 )
 from dagster_dbt import DagsterDbtTranslator, DbtCliResource, DbtProject, dbt_assets
 
@@ -159,6 +165,45 @@ transform_job = define_asset_job(
     tags={"dagster/max_concurrent_runs": "1"},
 )
 
+ALERTMANAGER_URL = os.environ.get("ALERTMANAGER_URL", "http://alertmanager:9093")
+
+
+@run_failure_sensor(
+    description="Sends every failed run to Alertmanager, so it reaches the same humans as "
+    "every other alert instead of waiting in the Dagster UI.",
+    default_status=DefaultSensorStatus.RUNNING,
+    monitor_all_code_locations=False,
+)
+def run_failure_to_alertmanager(context: RunFailureSensorContext) -> None:
+    run = context.dagster_run
+    now = datetime.now(UTC)
+    error = context.failure_event.message or "run failed"
+    alert = {
+        "labels": {
+            "alertname": "DagsterRunFailed",
+            "job": run.job_name,
+            "severity": "warn",
+        },
+        "annotations": {
+            "summary": f"Dagster run of {run.job_name} failed: {error[:300]}",
+            "run_id": run.run_id,
+            "runbook": "docs/runbooks/transform.md#run-failed",
+        },
+        "startsAt": now.isoformat(),
+        # Resolves by itself unless a later run fails again; a sustained outage
+        # also burns the freshness SLOs, which page.
+        "endsAt": (now + timedelta(minutes=15)).isoformat(),
+    }
+    req = urllib.request.Request(
+        f"{ALERTMANAGER_URL}/api/v2/alerts",
+        data=json.dumps([alert]).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        context.log.info("alert sent for run %s (HTTP %s)", run.run_id, resp.status)
+
+
 defs = Definitions(
     assets=[bronze_events, lake_models, erasure_requests],
     asset_checks=[erasure_within_slo, bronze_fresh_and_caught_up],
@@ -175,5 +220,6 @@ defs = Definitions(
             default_status=DefaultScheduleStatus.RUNNING,
         ),
     ],
+    sensors=[run_failure_to_alertmanager],
     resources={"dbt": DbtCliResource(project_dir=dbt_project)},
 )

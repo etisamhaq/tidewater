@@ -15,3 +15,19 @@ Alert `SilverStale`: `silver.events` older than 15 minutes.
 Alert `LakeMetricsFailing`, or every query errors.
 `curl localhost:8080/v1/info`. If it is up but slow, check memory: the container
 limit is 2.3 GB with a 1.4 GB heap; `docker stats firehose-trino-1`.
+
+## Run failed
+
+`DagsterRunFailed`: a Dagster run (`transform` every 5 min, `maintenance`
+hourly) failed; the sensor `run_failure_to_alertmanager` sends each failure.
+The alert resolves 15 minutes after the last failure, so a single transient
+failure clears by itself after the next good run.
+
+1. Open the run in Dagster (the alert's `run_id`) and read the failed step.
+2. `transform`: a dbt model or test failed. A data test failure means the data
+   is wrong, not the pipeline: read the test's SQL in `dbt/tests/`. A Trino
+   memory error after an outage: run `make catch-up`
+   ([ADR 0004](../adr/0004-incremental-models.md)).
+3. `maintenance`: `MaintenanceIncomplete` names partitions too large to compact;
+   see [maintenance](maintenance.md).
+4. Repeated failures also burn the silver freshness SLO, which pages.
