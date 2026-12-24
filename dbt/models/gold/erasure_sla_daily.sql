@@ -6,9 +6,9 @@ select
     scope,
     count(*) as requests,
     count(applied_at) as applied,
-    approx_percentile(to_milliseconds(applied_at - event_ts) / 1000.0, 0.5) as p50_seconds,
-    approx_percentile(to_milliseconds(applied_at - event_ts) / 1000.0, 0.95) as p95_seconds,
-    max(to_milliseconds(applied_at - event_ts) / 1000.0) as max_seconds,
+    cast(approx_percentile(to_milliseconds(applied_at - event_ts) / 1e3, 0.5) as double) as p50_seconds,
+    cast(approx_percentile(to_milliseconds(applied_at - event_ts) / 1e3, 0.95) as double) as p95_seconds,
+    max(to_milliseconds(applied_at - event_ts) / 1e3) as max_seconds,
     count_if(applied_at - event_ts > interval '15' minute) as breaches_15m
 from {{ source('governance', 'erasure_requests') }}
 group by 1, 2

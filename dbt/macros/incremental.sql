@@ -78,3 +78,15 @@
     true
   {% endif %}
 {%- endmacro %}
+
+{#- Star-schema facts read silver rows merged since the fact's own high-water
+    mark, minus the usual lookback (silver stamps every merged row with
+    _processed_at). Merges are keyed, so re-reading is idempotent. -#}
+{% macro silver_since() -%}
+  {% if is_incremental() %}
+    _processed_at > (select coalesce(max(_processed_at), timestamp '1970-01-01 00:00:00 UTC')
+                     from {{ this }}) - interval '{{ var("lookback_minutes") }}' minute
+  {% else %}
+    true
+  {% endif %}
+{%- endmacro %}

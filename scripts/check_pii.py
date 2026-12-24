@@ -56,7 +56,7 @@ def main() -> int:
     rules = json.loads(RULES.read_text())
     errors = []
     for uid, node in manifest["nodes"].items():
-        if node["resource_type"] != "model":
+        if node["resource_type"] not in ("model", "snapshot"):
             continue
         schema, name = node["schema"], node["name"]
         fq = f"{schema}.{name}"

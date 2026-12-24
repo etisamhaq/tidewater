@@ -49,6 +49,10 @@ TABLES = [
     "lake.gold.collections_seen",
     "lake.gold.post_engagement_7d",
     "lake.gold.daily_rollup",
+    # The star schema: erased rows must also leave these tables' snapshots.
+    "lake.gold.fct_posts",
+    "lake.gold.fct_engagement",
+    "lake.gold.dim_account",
     "lake.governance.erasure_requests",
     "lake.governance.erasure_runs",
     "lake.governance.query_log",
