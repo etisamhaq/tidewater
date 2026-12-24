@@ -301,6 +301,26 @@ Make the existing guarantees true before building on them.
 **Exit:** a merged PR reaches dev automatically and prod by an approved
 promotion PR; a vulnerable base image fails CI.
 
+**Status (Dec 2026): done in the repository, except where noted.**
+Terraform is one module and three environments with S3 remote state; locking
+uses S3's native lock file (Terraform 1.10+) rather than a DynamoDB table, one
+fewer resource for the same guarantee. EKS moved to 1.36 with AL2023 nodes
+(Amazon Linux 2 AMIs stop at 1.32); prod's EKS API is private. CI fails on a
+committed secret (gitleaks), a vulnerable Python dependency (pip-audit: the
+first run found 14, fixed by upgrading Dagster to 1.13, dbt-core to 1.12 and
+pytest to 9), or a fixable HIGH/CRITICAL vulnerability in the images built from
+our code (Trivy); all five images get an SBOM and, on `main`, a keyless cosign
+signature with the SBOM attested. Unit coverage is reported. Argo CD app of
+apps per environment; CI commits dev's image tags after every green `main`;
+`make promote` opens the staging and prod PRs and refuses unless Argo CD shows
+the source environment synced and healthy on those tags; CODEOWNERS guards prod.
+dbt has `local`, `ci`, `dev` (per-developer schemas) and `prod` targets.
+*Not yet:* dbt slim CI needs a prod manifest to compare against, so it waits
+for phase 2; the exit criterion "reaches dev" is wired but unproven until a
+cluster exists. Images built on third-party bases (catalog, Flink, Airflow) are
+scanned and reported, not gated: their fixes are upstream version bumps, and
+Airflow's depends on decision D1.
+
 ### Phase 2: Real cloud deployment (3 weeks)
 
 - Apply Terraform to a real AWS account (dev first). Private EKS endpoint,
