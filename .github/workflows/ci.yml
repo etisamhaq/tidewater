@@ -22,7 +22,11 @@ jobs:
       - run: uv sync --frozen --group dev --group orchestration
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run pytest -q
+      - name: Unit tests with coverage
+        run: |
+          uv run pytest -q --cov=firehose --cov-report=term --cov-report=xml
+          echo "### Unit test coverage" >> "$GITHUB_STEP_SUMMARY"
+          uv run coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: dbt parses
         working-directory: dbt
         run: uv run dbt parse --profiles-dir .
@@ -38,6 +42,22 @@ jobs:
           docker run --rm -v "$PWD/infra/alertmanager:/a:ro" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml
       - name: Trino access rules are generated from source
         run: python infra/trino/build_rules.py && git diff --exit-code infra/trino/etc/rules.json k8s/platform/trino/rules.json
+
+  security:
+    # Gates that fail the PR: a committed secret, or a dependency with a known
+    # vulnerability that has a fixed release. Image scans are in `images`.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: No secrets in the repository or its history (gitleaks)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.24.2 git /repo --redact --verbose
+      - uses: astral-sh/setup-uv@v6
+        with: { version: "0.7.13", enable-cache: true }
+      - name: Python dependencies have no known vulnerabilities (pip-audit)
+        run: |
+          uv export --frozen --all-groups --no-emit-project --no-hashes -o /tmp/requirements.txt
+          uvx pip-audit==2.9.0 --strict --disable-pip --no-deps -r /tmp/requirements.txt
 
   integration:
     # The real stack: exactly-once under SIGKILL, zombie fencing, and the
@@ -56,6 +76,7 @@ jobs:
       - run: uv run pytest -m integration -q
       - name: dbt build (models + data tests)
         working-directory: dbt
+        env: { DBT_TARGET: ci }
         run: uv run dbt build --profiles-dir .
       - if: failure()
         run: |
@@ -74,30 +95,79 @@ jobs:
       - run: make test-dags
 
   images:
+    # All five images: built on every PR, scanned, and on main pushed with an
+    # SBOM and a keyless cosign signature (verifiable against this workflow's
+    # identity). Images built from our own code (runtime, orchestration) fail
+    # on any fixable HIGH or CRITICAL vulnerability. Images that are an
+    # upstream image plus a jar (catalog, flink, airflow) are scanned and
+    # reported; their fix is an upstream version bump, tracked in the roadmap
+    # (Airflow 2 is end of life: decision D1).
     needs: lint-and-unit
     runs-on: ubuntu-24.04
-    permissions: { contents: read, packages: write }
+    permissions: { contents: read, packages: write, id-token: write }
     strategy:
+      fail-fast: false
       matrix:
-        target: [runtime, orchestration]
+        include:
+          - { name: runtime, file: docker/app.Dockerfile, target: runtime, gate: true }
+          - { name: orchestration, file: docker/app.Dockerfile, target: orchestration, gate: true }
+          - { name: catalog, file: docker/catalog.Dockerfile, target: "", gate: false }
+          - { name: flink, file: docker/flink.Dockerfile, target: "", gate: false }
+          - { name: airflow, file: docker/airflow.Dockerfile, target: "", gate: false }
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
+      PUBLISH: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
-      - if: github.ref == 'refs/heads/main'
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          load: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Vulnerability scan (Trivy)
+        shell: bash
+        run: |
+          rc=0
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$HOME/.cache/trivy:/root/.cache" \
+            aquasec/trivy:0.58.1 image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --exit-code 1 --format table "$IMAGE:${{ github.sha }}" > trivy.txt || rc=$?
+          { echo "### Trivy: ${{ matrix.name }} (gate: ${{ matrix.gate }})"; echo '```'; tail -n 60 trivy.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          cat trivy.txt
+          if [ "$rc" -ne 0 ] && [ "${{ matrix.gate }}" = "true" ]; then
+            echo "::error::fixable HIGH/CRITICAL vulnerabilities in ${{ matrix.name }}"; exit 1
+          fi
+      - name: SBOM (Syft, SPDX)
+        uses: anchore/sbom-action@v0
+        with:
+          image: ${{ env.IMAGE }}:${{ github.sha }}
+          format: spdx-json
+          output-file: sbom-${{ matrix.name }}.spdx.json
+          upload-artifact: true
+      - if: env.PUBLISH == 'true'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: docker/app.Dockerfile
-          target: ${{ matrix.target }}
-          push: ${{ github.ref == 'refs/heads/main' }}
-          tags: ghcr.io/${{ github.repository }}/${{ matrix.target }}:${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.target }}
+      - if: env.PUBLISH == 'true'
+        name: Push
+        id: push
+        run: |
+          docker push "$IMAGE:${{ github.sha }}"
+          echo "digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:${{ github.sha }}")" >> "$GITHUB_OUTPUT"
+      - if: env.PUBLISH == 'true'
+        uses: sigstore/cosign-installer@v3
+      - if: env.PUBLISH == 'true'
+        name: Sign the image and attach its SBOM (keyless)
+        run: |
+          cosign sign --yes "${{ steps.push.outputs.digest }}"
+          cosign attest --yes --type spdxjson --predicate sbom-${{ matrix.name }}.spdx.json "${{ steps.push.outputs.digest }}"
 
   manifests:
     runs-on: ubuntu-24.04
