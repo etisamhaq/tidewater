@@ -110,6 +110,9 @@ def rules() -> dict:
             },
         ],
         "tables": tables,
+        # /metrics (OpenMetrics) and the other management endpoints. Prometheus
+        # scrapes as "monitoring", which can read no data at all.
+        "system_information": [{"user": "admin|monitoring", "allow": ["read"]}],
     }
 
 

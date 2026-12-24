@@ -9,6 +9,8 @@ configMapGenerator:
       - node.properties
       - access-control.properties
       - rules.json
+      - resource-groups.properties
+      - resource-groups.json
   - name: trino-catalog
     files:
       - lake.properties

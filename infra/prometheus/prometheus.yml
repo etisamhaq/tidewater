@@ -13,3 +13,20 @@ scrape_configs:
   - job_name: lake
     scrape_interval: 30s
     static_configs: [{ targets: ["lake-metrics:9100"] }]
+  # Platform services.
+  - job_name: trino
+    metrics_path: /metrics
+    # Trino's OpenMetrics endpoint needs a user; "monitoring" may read system
+    # information and no data (infra/trino/build_rules.py).
+    http_headers:
+      X-Trino-User: { values: [monitoring] }
+    static_configs: [{ targets: ["trino:8080"] }]
+    metric_relabel_configs:
+      # Trino exports ~11k series; keep what the dashboards and alerts use.
+      - source_labels: [__name__]
+        regex: "trino_execution_name_QueryManager_.*|trino_memory_.*|trino_execution_resourcegroups_.*|jvm_memory_.*|jvm_gc_.*|trino_failuredetector_.*"
+        action: keep
+  - job_name: kafka
+    static_configs: [{ targets: ["kafka-exporter:9308"] }]
+  - job_name: catalog-db
+    static_configs: [{ targets: ["catalog-db-exporter:9187"] }]

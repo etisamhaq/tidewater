@@ -44,6 +44,11 @@ jobs:
           docker run --rm -v "$PWD/infra/alertmanager:/a:ro" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /a/alertmanager.yml
       - name: Trino access rules are generated from source
         run: python infra/trino/build_rules.py && git diff --exit-code infra/trino/etc/rules.json k8s/platform/trino/rules.json
+      - name: Trino settings are the same in Compose and Kubernetes
+        run: |
+          for f in config.properties access-control.properties resource-groups.properties resource-groups.json; do
+            cmp "infra/trino/etc/$f" "k8s/platform/trino/$f"
+          done
 
   security:
     # Gates that fail the PR: a committed secret, or a dependency with a known
