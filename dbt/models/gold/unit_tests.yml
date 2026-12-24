@@ -1,0 +1,23 @@
+# dbt unit tests for gold (see models/silver/unit_tests.yml).
+unit_tests:
+- name: fct_engagement_unions_likes_and_reposts
+  model: fct_engagement
+  overrides:
+    macros: {silver_since: "true"}
+  given:
+  - input: source('governance', 'erasure_requests')  # its depends_on (build order only)
+    rows: []
+  - input: ref('likes')
+    rows:
+    - {uri: "at://did:plc:a/app.bsky.feed.like/l1", did: "did:plc:a", subject_uri: "at://did:plc:b/app.bsky.feed.post/p1",
+       subject_did: "did:plc:b", event_ts: "2026-11-25 23:59:59 UTC"}
+  - input: ref('reposts')
+    rows:
+    - {uri: "at://did:plc:c/app.bsky.feed.repost/r1", did: "did:plc:c", subject_uri: "at://did:plc:b/app.bsky.feed.post/p1",
+       subject_did: "did:plc:b", event_ts: "2026-11-26 00:00:00 UTC"}
+  expect:
+    rows:
+    - {engagement_uri: "at://did:plc:a/app.bsky.feed.like/l1", engagement_type: like, actor_did: "did:plc:a",
+       date_day: 2026-11-25}
+    - {engagement_uri: "at://did:plc:c/app.bsky.feed.repost/r1", engagement_type: repost, actor_did: "did:plc:c",
+       date_day: 2026-11-26}

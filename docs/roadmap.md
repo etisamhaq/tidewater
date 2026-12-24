@@ -457,6 +457,12 @@ TTL, and the CI test from phase 3 (the same query returns pseudonyms to
 `analyst`, raw values to `admin`, and the cache never crosses users). The
 Kubernetes deployment (Helm chart, metadata on RDS, OIDC sign-in) is part of
 the AWS deployment in phase 2.
+*dbt hardening:* contracts on every gold model; unit tests for the silver
+dedup and extraction logic and the engagement fact (with a deliberately wrong
+expectation confirmed to fail); exposures for the four dashboards; the docs
+site (with catalog) published by CI as an artifact on every run.
+*Remaining in this phase:* the historical backfill, Flink trending windows to
+Iceberg, versioned models (none needed until a breaking change).
 
 ### Phase 5: Observability and reliability (2 weeks)
 

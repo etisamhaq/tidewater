@@ -1,0 +1,67 @@
+# dbt unit tests: model logic against fixed inputs, no live data. They run in
+# `dbt build` (CI integration job) before each model is built. bronze_window and
+# silver_since look up real high-water marks, so they are overridden to "true":
+# these tests cover what a model does with the rows, the macros' bounds are
+# covered by the integration tests (catch-up, lookback).
+unit_tests:
+- name: likes_keep_the_latest_version_and_extract_the_subject
+  model: likes
+  overrides:
+    macros: {bronze_window: "true"}
+  given:
+  - input: source('bronze', 'events')
+    rows:
+    - {kind: commit, collection: app.bsky.feed.like, operation: create, did: "did:plc:a", rkey: k1,
+       time_us: 1, rev: r1, event_ts: "2026-11-25 00:00:00 UTC", ingested_at: "2026-11-25 00:00:01 UTC",
+       record_json: '{"subject":{"uri":"at://did:plc:old/app.bsky.feed.post/p0"},"createdAt":"2026-11-25T00:00:00Z"}'}
+    - {kind: commit, collection: app.bsky.feed.like, operation: update, did: "did:plc:a", rkey: k1,
+       time_us: 2, rev: r2, event_ts: "2026-11-25 00:00:02 UTC", ingested_at: "2026-11-25 00:00:03 UTC",
+       record_json: '{"subject":{"uri":"at://did:plc:b/app.bsky.feed.post/p1"},"createdAt":"not a date"}'}
+    - {kind: commit, collection: app.bsky.feed.like, operation: delete, did: "did:plc:c", rkey: k2,
+       time_us: 3, rev: r3, event_ts: "2026-11-25 00:00:04 UTC", ingested_at: "2026-11-25 00:00:05 UTC"}
+    - {kind: commit, collection: app.bsky.feed.post, operation: create, did: "did:plc:d", rkey: k3,
+       time_us: 4, rev: r4, event_ts: "2026-11-25 00:00:06 UTC", ingested_at: "2026-11-25 00:00:07 UTC",
+       record_json: '{"text":"not a like"}'}
+  expect:
+    rows:
+    # latest version wins; a garbage createdAt becomes null instead of failing
+    - {uri: "at://did:plc:a/app.bsky.feed.like/k1", did: "did:plc:a", rkey: k1,
+       subject_uri: "at://did:plc:b/app.bsky.feed.post/p1", subject_did: "did:plc:b", created_at: null}
+
+- name: posts_default_language_and_reply_references
+  model: posts
+  overrides:
+    macros: {bronze_window: "true"}
+  given:
+  - input: source('bronze', 'events')
+    rows:
+    - {kind: commit, collection: app.bsky.feed.post, operation: create, did: "did:plc:a", rkey: p1, cid: c1,
+       time_us: 1, rev: r1, event_ts: "2026-11-25 00:00:00 UTC", ingested_at: "2026-11-25 00:00:01 UTC",
+       record_json: '{"text":"hello","createdAt":"2026-11-25T00:00:00Z"}'}
+    - {kind: commit, collection: app.bsky.feed.post, operation: create, did: "did:plc:b", rkey: p2, cid: c2,
+       time_us: 2, rev: r2, event_ts: "2026-11-25 00:00:02 UTC", ingested_at: "2026-11-25 00:00:03 UTC",
+       record_json: '{"text":"hi","langs":["PT"],"reply":{"parent":{"uri":"at://did:plc:a/app.bsky.feed.post/p1"},"root":{"uri":"at://did:plc:a/app.bsky.feed.post/p1"}}}'}
+  expect:
+    rows:
+    - {uri: "at://did:plc:a/app.bsky.feed.post/p1", text: hello, text_length: 5, primary_lang: und,
+       reply_parent_uri: null}
+    - {uri: "at://did:plc:b/app.bsky.feed.post/p2", text: hi, text_length: 2, primary_lang: pt,
+       reply_parent_uri: "at://did:plc:a/app.bsky.feed.post/p1"}
+
+- name: accounts_keep_the_latest_status
+  model: accounts
+  overrides:
+    macros: {bronze_window: "true"}
+  given:
+  - input: source('bronze', 'events')
+    rows:
+    - {kind: account, did: "did:plc:a", account_active: false, account_status: deactivated, time_us: 1,
+       event_ts: "2026-11-25 00:00:00 UTC", ingested_at: "2026-11-25 00:00:01 UTC"}
+    - {kind: account, did: "did:plc:a", account_active: true, account_status: null, time_us: 2,
+       event_ts: "2026-11-25 00:00:02 UTC", ingested_at: "2026-11-25 00:00:03 UTC"}
+    - {kind: commit, did: "did:plc:b", time_us: 3,
+       event_ts: "2026-11-25 00:00:04 UTC", ingested_at: "2026-11-25 00:00:05 UTC"}
+  expect:
+    rows:
+    # reactivated, and an active account with no status reads as 'active'
+    - {did: "did:plc:a", active: true, status: active, status_changed_at: "2026-11-25 00:00:02 UTC"}
