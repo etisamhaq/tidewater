@@ -18,6 +18,8 @@ or identifiers either expires in under 24 h or is reached by the erasure job.
 | Superset results cache (Redis) | query results, per user | 10 minutes | `CACHE_TTL_SECONDS` in `infra/superset/superset_config.py` |
 | `governance.query_log` | user names, table and column names; no query text | 400 days | `firehose.maintenance` (`AUDIT_RETENTION_DAYS`) |
 | Iceberg snapshots | old versions of every table | 1 h | maintenance `expire_snapshots` |
+| Noncurrent object versions (versioned lake bucket) | every deleted or overwritten lake file, including erased records | 20 h after it stopped being current | maintenance (`firehose.dr.purge_noncurrent`); S3 lifecycle after 1 day as a backstop ([ADR 0011](adr/0011-disaster-recovery.md)) |
+| Dagster run storage (RDS on AWS) | run logs, asset metadata; no record content | 7 days of backups | RDS `backup_retention_period` |
 | Loki logs | service logs (may contain identifiers) | 23 h | Loki `retention_period` |
 | Prometheus | metrics, no identifiers | 31 days | `--storage.tsdb.retention.time` |
 

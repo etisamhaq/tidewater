@@ -29,7 +29,8 @@ lake, including old snapshots and files no query can see, is not.
 | Bronze freshness | < 10 min behind Kafka | Dagster check `bronze_fresh_and_caught_up`; alert `WriterStalled` |
 | Silver freshness | < 15 min | `firehose_lake_freshness_seconds`; alert `SilverStale` |
 | Logical erasure | Deleted record unreadable < 15 min after the upstream delete | `governance.erasure_requests.applied_at - event_ts`; `gold.erasure_sla_daily`; alert `ErasureSLOBreach` |
-| Physical erasure | Bytes gone from storage < 24 h | Maintenance hourly; Kafka retention 23 h; `tests/test_erasure.py` decodes every Parquet file in the bucket |
+| Physical erasure | Bytes gone from storage < 24 h, noncurrent object versions included | Maintenance hourly; Kafka retention 23 h; `tests/test_erasure.py` decodes every Parquet file and version in the bucket |
+| Recovery | Lake tables restorable to any point in the last 20 h; RTO 15 min for a table, 30 min for gold | `scripts/dr_drill.py`, `tests/test_dr.py`; [ADR 0011](adr/0011-disaster-recovery.md) |
 
 ## Data flow
 
@@ -81,6 +82,9 @@ Jetstream ──ws──▶ ingest ──▶ Kafka jetstream.raw (6 partitions, 
 | New record type upstream | Lands in bronze untouched; appears in `gold.collections_seen` | 64 types seen in the first 2 minutes |
 | Trino maintenance commits while writer commits | Writer's Iceberg commit fails optimistically, reloads, re-checks fence, retries | `COMMIT_RETRIES` metric |
 | Delete event re-delivered create (ingest rewind after erasure) | Erasure re-sweeps requests applied in the last 2 h | `RESWEEP_HOURS` in `erasure.py` |
+| A table's files deleted or corrupted (operator error, bad job) | `firehose dr restore` returns every object to its version at a time T, re-registers the table, and re-applies erasure since T | `lost-files` drill; `test_restore_returns_a_deleted_table…` |
+| Catalog entries lost | `firehose dr register` re-registers each table at its newest metadata file | `lost-catalog` drill; `test_register_all_rebuilds…` |
+| Gold table lost | Rebuilt from silver with dbt | `lost-gold` drill |
 
 ## Data model
 

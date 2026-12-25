@@ -521,7 +521,7 @@ Design first, because the standard answers break erasure:
 | Asset | Strategy | RPO / RTO target |
 |---|---|---|
 | Live stream | Kafka multi-AZ (RF 3, `min.insync.replicas=2`); Jetstream lookback (~36 h) covers short outages | 0 / 30 min |
-| Lake (bronze, silver, gold) | ~~Rebuild from source with the Phase 4 backfill~~: the backfill was dropped, so only Jetstream's ~36 h lookback can be replayed. To decide: a versioned bucket with noncurrent-version expiry inside the physical-erasure window (the 24 h SLO restated to include lifecycle lag), or accept losing history beyond the lookback | To decide |
+| Lake (bronze, silver, gold) | ~~Rebuild from source with the Phase 4 backfill~~ (dropped). Versioned bucket; maintenance purges noncurrent versions older than 20 h, so erasure still completes within 24 h (ADR 0011) | 0 within 20 h / 15 min |
 | Catalog | Glue is regional and managed; metadata files live in S3. Documented `register_table` recovery (already exercised once) | Minutes / 1 h |
 | Dagster state, Airflow state, Superset metadata | RDS Multi-AZ, automated snapshots; dashboards also restorable from Git | 5 min / 30 min |
 | Infrastructure | Terraform + Argo CD: a new region from code | n/a / 1 day |
@@ -532,6 +532,22 @@ Design first, because the standard answers break erasure:
 
 **Exit:** RPO/RTO documented and met in a drill; a DR runbook that someone
 other than the author has executed.
+
+**Status (Dec 2026): done locally; the AWS parts are written and validated,
+not applied.** Strategy in [ADR 0011](adr/0011-disaster-recovery.md): the lake
+bucket is versioned (SeaweedFS upgraded 3.85 → 4.59 for it), hourly
+maintenance deletes noncurrent versions older than a 20 h restore window, an
+S3 lifecycle rule is the backstop, and `physical_scan` decodes noncurrent
+versions, so the erasure test now proves versions are gone too. `firehose dr
+restore` returns a table to a time T and re-applies erasure since T;
+`firehose dr register` rebuilds lost catalog entries. Dagster moves to RDS
+Postgres on AWS (point-in-time recovery, Multi-AZ in prod), with its own IAM
+role that may only purge expired versions. Drills (`scripts/dr_drill.py`) and
+their measured RTOs are in the [runbook](runbooks/disaster-recovery.md);
+`tests/test_dr.py` runs the same paths in CI.
+*Not yet:* the runbook executed by someone other than its author; an RDS
+restore drill (needs AWS, phase 2); cross-region copies (not planned, see the
+ADR).
 
 ### Phase 7: Performance, scale and cost (2 weeks, ongoing)
 
