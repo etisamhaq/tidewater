@@ -228,7 +228,8 @@ def run(
     # versioned bucket; drop those older than the restore window (firehose.dr).
     from firehose import dr
 
-    report["noncurrent_versions"] = dr.purge_noncurrent(s, version_window or dr.RESTORE_WINDOW)
+    window = dr.RESTORE_WINDOW if version_window is None else version_window
+    report["noncurrent_versions"] = dr.purge_noncurrent(s, window)
     # Expiry and orphan removal still ran for every table; fail the run so the
     # skipped partitions (whose erased bytes are still on storage) are seen.
     incomplete = {
