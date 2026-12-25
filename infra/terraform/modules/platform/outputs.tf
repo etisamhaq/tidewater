@@ -7,3 +7,6 @@ output "external_secrets_role_arn" { value = module.external_secrets_irsa.iam_ro
 output "oidc_issuer" { value = module.eks.cluster_oidc_issuer_url }
 output "trino_auth_secret" { value = aws_secretsmanager_secret.trino_auth.name }
 output "pseudonym_key_secret" { value = aws_secretsmanager_secret.pseudonym_key.name }
+output "dagster_role_arn" { value = module.dagster_irsa.iam_role_arn }
+output "dagster_db_host" { value = aws_db_instance.dagster.address }
+output "dagster_db_secret_arn" { value = aws_db_instance.dagster.master_user_secret[0].secret_arn }

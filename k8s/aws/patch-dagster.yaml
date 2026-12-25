@@ -1,0 +1,40 @@
+# Dagster on AWS: Postgres storage (dagster-postgres.yaml) and the IAM role
+# that lets maintenance purge expired noncurrent versions (firehose.dr).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dagster
+  annotations:
+    eks.amazonaws.com/role-arn: REPLACE_WITH_terraform_output_dagster_role_arn
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dagster-daemon
+spec:
+  template:
+    spec:
+      containers:
+        - name: daemon
+          env:
+            - { name: DAGSTER_HOME, value: /opt/dagster/postgres }
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+            - secretRef: { name: dagster-db }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dagster-webserver
+spec:
+  template:
+    spec:
+      containers:
+        - name: webserver
+          env:
+            - { name: DAGSTER_HOME, value: /opt/dagster/postgres }
+          envFrom:
+            - configMapRef: { name: firehose-config }
+            - secretRef: { name: lake-credentials }
+            - secretRef: { name: dagster-db }

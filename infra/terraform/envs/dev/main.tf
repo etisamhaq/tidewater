@@ -37,3 +37,6 @@ output "external_secrets_role_arn" { value = module.platform.external_secrets_ro
 output "oidc_issuer" { value = module.platform.oidc_issuer }
 output "trino_auth_secret" { value = module.platform.trino_auth_secret }
 output "pseudonym_key_secret" { value = module.platform.pseudonym_key_secret }
+output "dagster_role_arn" { value = module.platform.dagster_role_arn }
+output "dagster_db_host" { value = module.platform.dagster_db_host }
+output "dagster_db_secret_arn" { value = module.platform.dagster_db_secret_arn }

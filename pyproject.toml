@@ -28,6 +28,8 @@ orchestration = [
   "graphql-core>=3.2.12",
   # Launches the daily Spark rollup as a pod on Kubernetes (Dagster Pipes).
   "dagster-k8s==0.29.35",
+  # Run and event storage on RDS for AWS (k8s/aws/dagster-postgres.yaml).
+  "dagster-postgres==0.29.35",
 ]
 # The daily rollup job itself (its own image, docker/app.Dockerfile target
 # spark): PySpark in local mode, reporting back through Dagster Pipes.
