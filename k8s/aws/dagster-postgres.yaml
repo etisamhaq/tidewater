@@ -1,0 +1,18 @@
+# Dagster on AWS keeps its runs, events and schedules in RDS Postgres
+# (infra/terraform rds.tf: point-in-time recovery, Multi-AZ in prod) instead of
+# SQLite on a PVC, so losing a node or a volume loses no run history
+# (docs/adr/0011-disaster-recovery.md). The password is the one RDS manages in
+# Secrets Manager; each environment sets the secret's ARN and the host.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: dagster-db
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: aws-secrets-manager }
+  target: { name: dagster-db }
+  data:
+    - secretKey: DAGSTER_PG_USERNAME
+      remoteRef: { key: REPLACE_WITH_terraform_output_dagster_db_secret_arn, property: username }
+    - secretKey: DAGSTER_PG_PASSWORD
+      remoteRef: { key: REPLACE_WITH_terraform_output_dagster_db_secret_arn, property: password }

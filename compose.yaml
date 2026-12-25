@@ -62,7 +62,7 @@ x-orchestration: &orchestration
 services:
   # ---------- storage ----------
   s3:
-    image: chrislusf/seaweedfs:3.85
+    image: chrislusf/seaweedfs:4.59  # 4.x: S3 versioning, for disaster recovery (ADR 0011)
     # Bind on all interfaces. By default SeaweedFS binds the container IP plus a
     # second listener on whatever "localhost" resolves to, so the in-container
     # healthcheck depends on the host's resolver; it never went healthy on CI.

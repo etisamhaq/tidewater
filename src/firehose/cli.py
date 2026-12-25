@@ -213,6 +213,27 @@ def cmd_audit(args) -> None:
     audit.run(s, batch_seconds=args.batch_seconds)
 
 
+def cmd_dr(args) -> None:
+    """Disaster recovery (docs/runbooks/disaster-recovery.md)."""
+    import json as _json
+    from datetime import UTC, datetime, timedelta
+
+    from firehose import dr
+
+    s = get_settings()
+    if args.action == "restore":
+        as_of = datetime.fromisoformat(args.as_of)
+        as_of = as_of if as_of.tzinfo else as_of.replace(tzinfo=UTC)
+        result = dr.restore_table(s, args.table, as_of, location=args.location)
+    elif args.action == "register":
+        result = dr.register_all(s, args.namespace)
+    elif args.action == "purge":
+        result = dr.purge_noncurrent(s, timedelta(hours=args.older_than_hours))
+    else:
+        result = {"versioning": dr.versioning_status(s), "window": str(dr.RESTORE_WINDOW)}
+    print(_json.dumps(result, default=str, indent=2))
+
+
 def cmd_record(args) -> None:
     """Save live Jetstream messages to a local JSONL file (for load tests).
 
@@ -308,6 +329,20 @@ def main(argv: list[str] | None = None) -> None:
     p = sub.add_parser("audit", help="Trino query events -> governance.query_log")
     p.add_argument("--batch-seconds", type=float, default=10)
     p.set_defaults(fn=cmd_audit)
+
+    p = sub.add_parser("dr", help="disaster recovery: restore, register, purge, status")
+    p.add_argument("action", choices=["restore", "register", "purge", "status"])
+    p.add_argument("table", nargs="?", help="restore: namespace.table")
+    p.add_argument("--as-of", help="restore: ISO time inside the restore window (UTC if no zone)")
+    p.add_argument("--location", help="restore: the table's prefix, if it left the catalog")
+    p.add_argument(
+        "--namespace",
+        nargs="+",
+        default=["bronze", "silver", "gold", "governance"],
+        help="register: namespaces to scan",
+    )
+    p.add_argument("--older-than-hours", type=float, default=20, help="purge: window")
+    p.set_defaults(fn=cmd_dr)
 
     p = sub.add_parser("record", help="record live events to JSONL")
     p.add_argument("--seconds", type=float, default=300)

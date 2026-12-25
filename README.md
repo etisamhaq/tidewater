@@ -141,6 +141,7 @@ with where to find each one. A study list as much as a description.
 | Columnar storage | Data stored by column, compressed: fast scans of a few columns | Parquet + zstd |
 | Small-files problem and compaction | Many tiny files slow queries; merging them fixes it | Maintenance `OPTIMIZE`, [benchmarks](docs/benchmarks.md) |
 | Snapshot expiry and orphan files | Old versions and unreferenced files must be cleaned up | Maintenance job |
+| Disaster recovery (RPO / RTO) | How much data a failure may lose, and how fast service returns | Versioned bucket with a 20 h restore window inside the erasure SLO, `firehose dr`, timed drills ([ADR 0011](docs/adr/0011-disaster-recovery.md)) |
 | Retention policies | Data kept only as long as needed | Kafka 23 h, bronze and silver.events 30 days |
 
 ### Processing
@@ -273,8 +274,9 @@ Security Standard; only the local platform images need `baseline`.
 **AWS, not deployed:** [`infra/terraform`](infra/terraform) has one platform
 module and three environments (`envs/dev`, `envs/staging`, `envs/prod`, remote
 state in S3 created by `bootstrap/`). Each creates a VPC, EKS 1.36, MSK, a
-KMS-encrypted unversioned S3 bucket (versioning would keep erased files), Glue
-databases and an IRSA role; CI validates all of them. The overlays
+KMS-encrypted S3 bucket, versioned for recovery with noncurrent versions purged
+inside the erasure window, Glue databases, RDS Postgres for Dagster, and an
+IRSA role per workload; CI validates all of them. The overlays
 `k8s/overlays/aws-{dev,staging,prod}` switch the app to MSK, S3 and Glue, and
 [Argo CD](k8s/argocd) deploys them: every green build of `main` reaches dev,
 and `make promote FROM=dev TO=staging` opens the promotion PR for the next
@@ -283,13 +285,13 @@ environment. None of it has run against a real account yet (roadmap phase 2).
 ## Repository
 
 ```
-src/firehose/        ingest, writer, contracts, erasure, maintenance, lake metrics, CLI
+src/firehose/        ingest, writer, contracts, erasure, maintenance, recovery, lake metrics, CLI
 dbt/                 silver + gold models, data tests
 orchestration/       Dagster asset graph, schedules, asset checks
 spark/jobs/          PySpark batch jobs
 flink/jobs/          Flink SQL jobs
 tests/               unit + integration (exactly-once, fencing, erasure)
-scripts/             writer and compaction benchmarks
+scripts/             benchmarks, game days, recovery drills
 infra/               Trino config + access rules, Prometheus alerts, Grafana, Terraform
 k8s/                 Kustomize base, platform components, kind and AWS overlays
 docs/                design, ADRs, runbooks, benchmarks
@@ -305,7 +307,10 @@ docs/                design, ADRs, runbooks, benchmarks
   `analyst` role is self-declared. Production needs TLS plus OAuth2/password.
 - **Reference catalog server.** The local Iceberg REST server (Postgres-backed)
   has no authentication. AWS uses Glue.
-- **Dagster storage is SQLite**, so one daemon. Production would use Postgres.
+- **Dagster storage is SQLite locally**, so one daemon. The AWS overlays use
+  RDS Postgres.
+- **Recovery reaches back 20 hours.** Damage noticed later cannot be undone
+  from object versions, and there is no cross-region copy (ADR 0011).
 - **No historical backfill.** The lake starts when ingest starts; Jetstream's
   replay archive could fill history, but it is not wired up.
 

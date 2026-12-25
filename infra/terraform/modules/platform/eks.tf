@@ -31,8 +31,13 @@ data "aws_iam_policy_document" "pipeline" {
     resources = ["${aws_s3_bucket.lake.arn}/*"]
   }
   statement {
-    actions   = ["s3:ListBucket", "s3:GetBucketLocation"]
+    actions   = ["s3:ListBucket", "s3:GetBucketLocation", "s3:ListBucketVersions"]
     resources = [aws_s3_bucket.lake.arn]
+  }
+  # Restoring a table copies a noncurrent version back (firehose dr restore).
+  statement {
+    actions   = ["s3:GetObjectVersion"]
+    resources = ["${aws_s3_bucket.lake.arn}/*"]
   }
   statement {
     actions = [
@@ -54,6 +59,25 @@ data "aws_iam_policy_document" "pipeline" {
 
 data "aws_caller_identity" "current" {}
 
+# Dagster's maintenance deletes noncurrent versions older than the restore
+# window (firehose.dr.purge_noncurrent). That is the only S3 access Dagster
+# has; everything else it does goes through Trino.
+data "aws_iam_policy_document" "lake_versions" {
+  statement {
+    actions   = ["s3:ListBucketVersions"]
+    resources = [aws_s3_bucket.lake.arn]
+  }
+  statement {
+    actions   = ["s3:DeleteObjectVersion"]
+    resources = ["${aws_s3_bucket.lake.arn}/*"]
+  }
+}
+
+resource "aws_iam_policy" "lake_versions" {
+  name_prefix = "${var.name}-lake-versions-"
+  policy      = data.aws_iam_policy_document.lake_versions.json
+}
+
 resource "aws_iam_policy" "pipeline" {
   name_prefix = "${var.name}-pipeline-"
   policy      = data.aws_iam_policy_document.pipeline.json
@@ -61,8 +85,9 @@ resource "aws_iam_policy" "pipeline" {
 
 # One role per workload that touches S3 and Glue, so CloudTrail says which one
 # did what. The writer, audit and init jobs (service account `firehose`) write
-# Iceberg directly; Trino executes every SQL write. Ingest, Dagster and
-# lake-metrics reach the lake only through Trino and get no AWS role at all.
+# Iceberg directly; Trino executes every SQL write; Dagster may only purge
+# expired noncurrent versions. Ingest and lake-metrics reach the lake only
+# through Trino and get no AWS role at all.
 module "pipeline_irsa" {
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
   version = "~> 5.48"
@@ -87,6 +112,20 @@ module "trino_irsa" {
     main = {
       provider_arn               = module.eks.oidc_provider_arn
       namespace_service_accounts = ["firehose:trino"]
+    }
+  }
+}
+
+module "dagster_irsa" {
+  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts-eks"
+  version = "~> 5.48"
+
+  role_name_prefix = "${var.name}-dagster-"
+  role_policy_arns = { versions = aws_iam_policy.lake_versions.arn }
+  oidc_providers = {
+    main = {
+      provider_arn               = module.eks.oidc_provider_arn
+      namespace_service_accounts = ["firehose:dagster"]
     }
   }
 }

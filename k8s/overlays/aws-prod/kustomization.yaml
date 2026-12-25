@@ -22,7 +22,21 @@ configMapGenerator:
       - LAKE_BUCKET=REPLACE_WITH_prod_lake_bucket
       - EKS_OIDC_ISSUER=REPLACE_WITH_prod_oidc_issuer
       - EKS_OIDC_JWKS_URL=REPLACE_WITH_prod_oidc_issuer/keys
+      - DAGSTER_PG_HOST=REPLACE_WITH_prod_dagster_db_host
 patches:
+  - target: { kind: ServiceAccount, name: dagster }
+    patch: |
+      - op: replace
+        path: /metadata/annotations/eks.amazonaws.com~1role-arn
+        value: REPLACE_WITH_prod_dagster_role_arn
+  - target: { kind: ExternalSecret, name: dagster-db }
+    patch: |
+      - op: replace
+        path: /spec/data/0/remoteRef/key
+        value: REPLACE_WITH_prod_dagster_db_secret_arn
+      - op: replace
+        path: /spec/data/1/remoteRef/key
+        value: REPLACE_WITH_prod_dagster_db_secret_arn
   - target: { kind: ServiceAccount, name: firehose }
     patch: |
       - op: replace

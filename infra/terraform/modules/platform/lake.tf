@@ -26,21 +26,32 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "lake" {
   }
 }
 
-# Versioning stays OFF on purpose: a versioned bucket keeps every erased Parquet
-# file as a noncurrent version, which would break the 24 h physical-erasure
-# target. If policy requires versioning, expire noncurrent versions after 1 day.
+# Versioned for disaster recovery (docs/adr/0011-disaster-recovery.md): a
+# deleted or overwritten object stays restorable as a noncurrent version for
+# the 20 h restore window. Maintenance (Dagster, hourly) deletes noncurrent
+# versions older than the window, so erased bytes still leave within the 24 h
+# physical-erasure SLO; the lifecycle rule below is the backstop if
+# maintenance stops (S3 applies it asynchronously, within about a day more).
 resource "aws_s3_bucket_versioning" "lake" {
   bucket = aws_s3_bucket.lake.id
-  versioning_configuration { status = "Disabled" }
+  versioning_configuration { status = "Enabled" }
 }
 
 resource "aws_s3_bucket_lifecycle_configuration" "lake" {
-  bucket = aws_s3_bucket.lake.id
+  bucket     = aws_s3_bucket.lake.id
+  depends_on = [aws_s3_bucket_versioning.lake]
   rule {
     id     = "abort-incomplete-uploads"
     status = "Enabled"
     filter {}
     abort_incomplete_multipart_upload { days_after_initiation = 1 }
+  }
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration { noncurrent_days = 1 }
+    expiration { expired_object_delete_marker = true }
   }
 }
 

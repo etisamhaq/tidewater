@@ -1,0 +1,23 @@
+# AWS: the same instance as dagster.yaml, with run, event and schedule storage
+# on RDS Postgres (infra/terraform rds.tf) instead of SQLite on a PVC. Selected
+# by DAGSTER_HOME=/opt/dagster/postgres (k8s/aws/dagster-postgres.yaml).
+run_coordinator:
+  module: dagster.core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 2
+    tag_concurrency_limits:
+      # Never run two transforms at once: both would merge into the same tables.
+      - key: dagster/max_concurrent_runs
+        limit: 1
+telemetry:
+  enabled: false
+storage:
+  postgres:
+    postgres_db:
+      hostname: { env: DAGSTER_PG_HOST }
+      username: { env: DAGSTER_PG_USERNAME }
+      password: { env: DAGSTER_PG_PASSWORD }
+      db_name: dagster
+      port: 5432
+      params: { sslmode: require }

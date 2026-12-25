@@ -62,3 +62,15 @@ variable "single_nat_gateway" {
   type        = bool
   default     = true
 }
+
+variable "dagster_db_instance_class" {
+  description = "Dagster's storage is small (runs, events, schedules); the smallest class is ample."
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "dagster_db_multi_az" {
+  description = "A standby in a second AZ for Dagster's database. On in prod."
+  type        = bool
+  default     = false
+}

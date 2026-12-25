@@ -32,7 +32,8 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --group 
  && rm -rf logs && chown -R 10001 /app/dbt
 ENV DAGSTER_HOME=/opt/dagster DAGSTER_STORAGE_DIR=/opt/dagster/storage \
     DBT_PROJECT_DIR=/app/dbt PYTHONPATH=/app/orchestration
-RUN mkdir -p $DAGSTER_STORAGE_DIR && cp orchestration/dagster.yaml $DAGSTER_HOME/ && chown -R 10001 $DAGSTER_HOME
+RUN mkdir -p $DAGSTER_STORAGE_DIR $DAGSTER_HOME/postgres && cp orchestration/dagster.yaml $DAGSTER_HOME/ \
+ && cp orchestration/dagster-postgres.yaml $DAGSTER_HOME/postgres/dagster.yaml && chown -R 10001 $DAGSTER_HOME
 USER 10001
 WORKDIR /app/orchestration
 

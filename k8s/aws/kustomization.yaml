@@ -14,6 +14,7 @@ resources:
   - trino/serviceaccounts.yaml
   - trino/certificate.yaml
   - trino/external-secrets.yaml
+  - dagster-postgres.yaml
 images:
   - name: firehose-app
     newName: ghcr.io/etisamhaq/tidewater/runtime
@@ -45,6 +46,8 @@ configMapGenerator:
       # the workloads' tokens in Trino.
       - EKS_OIDC_ISSUER=REPLACE_WITH_terraform_output_oidc_issuer
       - EKS_OIDC_JWKS_URL=REPLACE_WITH_terraform_output_oidc_issuer/keys
+      # Dagster's run and event storage (dagster-postgres.yaml).
+      - DAGSTER_PG_HOST=REPLACE_WITH_terraform_output_dagster_db_host
   - name: trino-catalog
     behavior: replace
     files: [trino/lake.properties]
@@ -85,3 +88,4 @@ patches:
   # After the blanket serviceAccountName above: per-workload identities.
   - path: trino/patch-trino.yaml
   - path: trino-clients.yaml
+  - path: patch-dagster.yaml
