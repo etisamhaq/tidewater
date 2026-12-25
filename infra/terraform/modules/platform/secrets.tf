@@ -16,7 +16,7 @@ resource "aws_secretsmanager_secret" "pseudonym_key" {
 
 data "aws_iam_policy_document" "external_secrets" {
   statement {
-    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
+    actions = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
     resources = [
       aws_secretsmanager_secret.trino_auth.arn,
       aws_secretsmanager_secret.pseudonym_key.arn,
