@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from datetime import timedelta
 
 import pytest
 
@@ -82,6 +83,7 @@ def test_delete_propagates_logically_then_physically():
     # Logically erased, but the old Parquet files (and snapshots) still exist.
     assert erasure.physical_scan(s, post_canary), "expected bytes to survive a DELETE"
 
-    maintenance.run(s, retention="0s")
+    # version_window=0: the restore window has passed, noncurrent versions go too.
+    maintenance.run(s, retention="0s", version_window=timedelta(0))
     assert erasure.physical_scan(s, post_canary) == []
     assert erasure.physical_scan(s, acct_canary) == []

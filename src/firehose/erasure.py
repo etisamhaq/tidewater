@@ -205,12 +205,39 @@ def run(s: Settings) -> RunResult:
     return RunResult(detected, applied, rows_deleted, secs)
 
 
+def reapply(s: Settings, since, tables: dict[str, str]) -> int:
+    """Re-apply every request applied since `since` (and any pending) to `tables`
+    ({table: WHERE clause from LAYERS}). Used after a restore to a point in time
+    (firehose.dr), so restored data never brings back what was erased later.
+    Uses its own batch table, so it cannot collide with a scheduled run."""
+    conn = connect(s)
+    batch = "lake.governance._erasure_restore_batch"
+    execute(
+        conn,
+        f"""CREATE OR REPLACE TABLE {batch} AS
+            SELECT request_id, scope, did, uri FROM lake.governance.erasure_requests
+            WHERE applied_at IS NULL
+               OR applied_at >= from_iso8601_timestamp('{since.isoformat()}')""",
+    )
+    deleted = 0
+    try:
+        for table, where in tables.items():
+            if _table_exists(conn, table):
+                clause = where.replace("lake.governance._erasure_batch", batch)
+                deleted += execute(conn, f"DELETE FROM {table} WHERE {clause}")[0][0] or 0
+    finally:
+        execute(conn, f"DROP TABLE IF EXISTS {batch}")
+    log.info("re-applied erasure since %s: %d rows deleted", since, deleted)
+    return deleted
+
+
 def physical_scan(s: Settings, needle: str, prefix: str = "warehouse") -> list[str]:
     """Every Parquet file in the bucket whose decoded string columns contain `needle`.
 
     Searching raw bytes would prove nothing (Parquet pages are compressed), so
-    each file is decoded. This includes files no snapshot references any more:
-    the question is whether the bytes still exist, not whether a query sees them.
+    each file is decoded. This includes files no snapshot references any more,
+    and every noncurrent version in the versioned bucket (firehose.dr): the
+    question is whether the bytes still exist, not whether a query sees them.
     """
     s3 = fs.S3FileSystem(
         endpoint_override=s.s3_endpoint or None,
@@ -223,8 +250,31 @@ def physical_scan(s: Settings, needle: str, prefix: str = "warehouse") -> list[s
     for info in s3.get_file_info(fs.FileSelector(f"{s.bucket}/{prefix}", recursive=True)):
         if info.type != fs.FileType.File or not info.path.endswith(".parquet"):
             continue
-        table = pq.read_table(info.path, filesystem=s3)
-        text_cols = [c for c in table.columns if c.type in (pa.string(), pa.large_string())]
-        if any(pc.any(pc.match_substring(c, needle)).as_py() for c in text_cols):
+        if _contains(pq.read_table(info.path, filesystem=s3), needle):
             hits.append(info.path)
+    return hits + _noncurrent_hits(s, needle, prefix)
+
+
+def _contains(table: pa.Table, needle: str) -> bool:
+    text_cols = [c for c in table.columns if c.type in (pa.string(), pa.large_string())]
+    return any(pc.any(pc.match_substring(c, needle)).as_py() for c in text_cols)
+
+
+def _noncurrent_hits(s: Settings, needle: str, prefix: str) -> list[str]:
+    """Noncurrent Parquet versions (kept for the restore window) holding `needle`."""
+    import io
+
+    from firehose import dr
+
+    client = dr.s3(s)
+    hits = []
+    for key, entries in dr.history(s, prefix.rstrip("/") + "/").items():
+        if not key.endswith(".parquet"):
+            continue
+        for e in entries:
+            if e["latest"] or e["marker"]:
+                continue
+            body = client.get_object(Bucket=s.bucket, Key=key, VersionId=e["version_id"])["Body"]
+            if _contains(pq.read_table(io.BytesIO(body.read())), needle):
+                hits.append(f"{s.bucket}/{key}?versionId={e['version_id']}")
     return hits

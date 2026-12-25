@@ -61,6 +61,10 @@ def ensure_bucket(s: Settings) -> None:
     except ClientError:
         client.create_bucket(Bucket=s.bucket)
         log.info("created bucket %s", s.bucket)
+    # Versioned, so the lake can be restored to a point in time (firehose.dr).
+    from firehose import dr
+
+    dr.ensure_versioning(s)
 
 
 _ARROW_TO_ICEBERG = {

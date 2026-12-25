@@ -175,7 +175,13 @@ def compact(conn, table: str) -> list[str]:
     return failed
 
 
-def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) -> dict:
+def run(
+    s: Settings,
+    *,
+    retention: str = "1h",
+    tables: list[str] | None = None,
+    version_window: timedelta | None = None,
+) -> dict:
     conn = connect(s)
     report = {}
     # Retention first so compaction does not rewrite data about to be dropped.
@@ -218,9 +224,18 @@ def run(s: Settings, *, retention: str = "1h", tables: list[str] | None = None) 
             after,
             time.monotonic() - t0,
         )
+    # Last: files orphan removal just deleted are now noncurrent versions in the
+    # versioned bucket; drop those older than the restore window (firehose.dr).
+    from firehose import dr
+
+    report["noncurrent_versions"] = dr.purge_noncurrent(s, version_window or dr.RESTORE_WINDOW)
     # Expiry and orphan removal still ran for every table; fail the run so the
     # skipped partitions (whose erased bytes are still on storage) are seen.
-    incomplete = {t: r["failed_partitions"] for t, r in report.items() if r["failed_partitions"]}
+    incomplete = {
+        t: r["failed_partitions"]
+        for t, r in report.items()
+        if isinstance(r, dict) and r.get("failed_partitions")
+    }
     if incomplete:
         raise MaintenanceIncomplete(f"partitions not compacted: {incomplete}")
     return report
