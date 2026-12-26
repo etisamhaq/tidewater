@@ -11,7 +11,12 @@ import boto3
 import pyarrow as pa
 from botocore.exceptions import ClientError
 from pyiceberg.catalog import Catalog, load_catalog
-from pyiceberg.exceptions import CommitFailedException, NoSuchTableError, TableAlreadyExistsError
+from pyiceberg.exceptions import (
+    CommitFailedException,
+    NoSuchTableError,
+    ServerError,
+    TableAlreadyExistsError,
+)
 from pyiceberg.partitioning import PartitionField, PartitionSpec
 from pyiceberg.schema import Schema
 from pyiceberg.table import Table
@@ -142,6 +147,14 @@ def ensure_bronze(cat: Catalog, s: Settings) -> Table:
         try:
             table = _create(cat, s, schema, spec)
         except TableAlreadyExistsError:  # another writer won the race
+            return cat.load_table(s.bronze_table)
+        except ServerError:
+            # The reference REST catalog on Postgres reports the race as a 500
+            # (the duplicate key surfaces as "UncheckedSQLException: Unknown
+            # failure"), not a 409. Lost the race if the table now exists.
+            if not cat.table_exists(s.bronze_table):
+                raise
+            log.info("%s created concurrently by another writer", s.bronze_table)
             return cat.load_table(s.bronze_table)
         log.info("created %s", s.bronze_table)
         return table
