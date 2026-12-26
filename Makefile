@@ -3,7 +3,7 @@ DBT := cd dbt && uv run dbt
 export AWS_REQUEST_CHECKSUM_CALCULATION := when_required
 
 
-.PHONY: daily-batch up-bi up-stream trending catch-up promote gameday
+.PHONY: daily-batch up-bi up-stream trending catch-up promote gameday dr-drill
 .PHONY: help setup up down nuke status test test-integration lint fmt dbt-build \
         transform maintain erasure bench kind-up kind-down dashboard
 
@@ -94,6 +94,9 @@ kind-up:  ## Deploy to a local kind cluster (stop `make up` first: ~4 GB RAM eac
 
 gameday:  ## Break one service and check its alert fires: make gameday SCENARIO=writer-down (or all)
 	uv run python scripts/gameday.py $(or $(SCENARIO),--list)
+
+dr-drill:  ## Break and recover the lake, timed: make dr-drill DRILL=lost-files (or all; stop the writer first)
+	uv run python scripts/dr_drill.py $(or $(DRILL),--list)
 
 promote:  ## Promote image tags one environment up and open a PR: make promote FROM=dev TO=staging
 	@test -n "$(FROM)" -a -n "$(TO)" || { echo "usage: make promote FROM=dev TO=staging"; exit 2; }

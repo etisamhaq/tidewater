@@ -2,6 +2,10 @@
 
 **A streaming lakehouse for the Bluesky firehose.**
 
+[![Tidewater demo video (2 min)](https://img.youtube.com/vi/5Dbkty5fw-Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=5Dbkty5fw-Y)
+
+▶ **[Watch the 2-minute demo on YouTube](https://www.youtube.com/watch?v=5Dbkty5fw-Y)**
+
 Tidewater is a streaming lakehouse for the live Bluesky network. It ingests every public
 action (posts, likes, follows, deletes, account takedowns) from the Jetstream
 firehose, lands it **exactly once** in Apache Iceberg, models it with dbt on
@@ -15,7 +19,8 @@ the guarantees, and the tests that try to break them:
 |---|---|
 | Bronze is exactly-once across crashes | [`test_survives_repeated_sigkill`](tests/test_exactly_once.py): 60,000 events arriving live, writer SIGKILLed 5× mid-stream, table equals the topic exactly |
 | A stale second writer cannot duplicate data | [`test_zombie_writer_is_fenced`](tests/test_exactly_once.py): two writers read the same partitions; fencing fires (asserted) and the table is still exact |
-| A deleted post stops being readable, then stops existing | [`test_erasure`](tests/test_erasure.py): canary post and account go through the real pipeline; after erasure no query returns them **but the bytes are still on storage**; after maintenance no Parquet file in the bucket contains them (every file decoded) |
+| A deleted post stops being readable, then stops existing | [`test_erasure`](tests/test_erasure.py): canary post and account go through the real pipeline; after erasure no query returns them **but the bytes are still on storage**; after maintenance no Parquet file in the bucket contains them (every file and every old object version decoded) |
+| A lost or damaged table can be put back without undoing erasure | [`test_dr`](tests/test_dr.py): a table's files deleted and its catalog entry dropped, restored to a point in time, and an account erased after that point stays erased; lost catalog entries rebuilt from the bucket |
 | Silver matches bronze, and holds nothing erased | dbt tests [`bronze_reconciles_with_silver`](dbt/tests/bronze_reconciles_with_silver.sql), [`no_erased_records_in_silver`](dbt/tests/no_erased_records_in_silver.sql), run on every transform as Dagster asset checks |
 | Spark's daily batch agrees with an independent engine | [`reconciles_with_trino`](orchestration/firehose_orchestration/definitions.py): Trino recomputes every group Spark wrote, at the same Iceberg snapshot; first live day: 376 groups, 0 mismatches |
 | Real-time output survives a crash exactly once | Flink TaskManager killed and down for an hour: 69 consecutive committed windows afterwards, 0 duplicates, 0 gaps ([ADR 0009](docs/adr/0009-flink-trending.md)) |
@@ -81,6 +86,7 @@ Measured on one machine (22 CPUs, 15 GB RAM) against the live network on
 | Daily batch (PySpark) | 25 Nov: 845,382 events, 128,236 exact distinct accounts in ~27 s; Trino re-derivation 0 mismatches; approx_distinct was 1.3% low |
 | Real-time (Flink) | Top 10 posts every minute over 5 min windows; checkpoints ~66 ms; crash + 1 h outage: 0 duplicate or missing windows |
 | Compaction | 108 → 3 files, queries 1.2–3.6× faster at 179k rows |
+| Recovery drills (real lake, 25 Dec) | 215 deleted files of `silver.posts` restored in 1.2 s; 6 lost silver catalog entries rebuilt in 1.1 s; `gold.fct_engagement` (2.75M rows) rebuilt in 20.9 s; row counts identical |
 | Footprint | Whole stack in ≈ 4 GB RAM |
 
 Bugs the tests and the live stack found, all fixed and documented: corrupt
@@ -90,7 +96,10 @@ fencing; Kafka data lost on container recreation, followed by a silent offset
 rewind; governance tables missing on a fresh cluster; SeaweedFS OOM-killed
 under maintenance with no restart policy; the SQLite-backed catalog failing
 with `SQLITE_BUSY` under concurrent commits (moved to Postgres, all tables
-migrated with `register_table`).
+migrated with `register_table`); after that move, the Postgres-backed catalog
+reporting a lost table-creation race as a 500 instead of a 409, which crashed
+the second writer; and, in the first recovery drill, leftover dbt temp tables
+re-registered as real ones.
 
 ## Concepts
 
@@ -230,6 +239,8 @@ make up-bi          # optional: Superset, four dashboards from Git (~1.5 GB more
 make up-stream      # optional: Flink + the trending-posts job (~2.5 GB more)
 make trending       # latest committed trending window
 make gameday SCENARIO=writer-down   # break a service, check its alert fires
+make dr-drill DRILL=lost-files      # delete a table's files, restore them, time it
+uv run firehose dr status           # bucket versioning and the restore window
 ```
 
 | UI | URL |
@@ -290,7 +301,7 @@ dbt/                 silver + gold models, data tests
 orchestration/       Dagster asset graph, schedules, asset checks
 spark/jobs/          PySpark batch jobs
 flink/jobs/          Flink SQL jobs
-tests/               unit + integration (exactly-once, fencing, erasure)
+tests/               unit + integration (exactly-once, fencing, erasure, recovery)
 scripts/             benchmarks, game days, recovery drills
 infra/               Trino config + access rules, Prometheus alerts, Grafana, Terraform
 k8s/                 Kustomize base, platform components, kind and AWS overlays
@@ -302,7 +313,8 @@ docs/                design, ADRs, runbooks, benchmarks
 - **Flink runs one job on a session cluster** with checkpoints on a local
   volume. Production would use the Flink Kubernetes Operator and S3 checkpoints.
 - **Writer scale-out is sub-linear** (1.2× from three writers): commits to one
-  table serialize and eager rebalances stall joiners. Not needed at 99× headroom.
+  table serialize, and a single writer is bound by parsing and the Kafka
+  consume, not the commit. Not needed at 99× headroom.
 - **Local auth is a demo.** Trino has no authentication locally, so the
   `analyst` role is self-declared. Production needs TLS plus OAuth2/password.
 - **Reference catalog server.** The local Iceberg REST server (Postgres-backed)
@@ -311,8 +323,10 @@ docs/                design, ADRs, runbooks, benchmarks
   RDS Postgres.
 - **Recovery reaches back 20 hours.** Damage noticed later cannot be undone
   from object versions, and there is no cross-region copy (ADR 0011).
-- **No historical backfill.** The lake starts when ingest starts; Jetstream's
-  replay archive could fill history, but it is not wired up.
+- **No historical backfill.** The lake starts when ingest starts. A backfill
+  from account repositories was built and then dropped: it was not needed, and
+  it meant holding more personal data. History that is lost cannot be rebuilt
+  from the source beyond Jetstream's ~36 h replay.
 
 ## Data handling
 
