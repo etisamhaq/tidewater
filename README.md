@@ -2,6 +2,10 @@
 
 **A streaming lakehouse for the Bluesky firehose.**
 
+[![Tidewater demo video (2 min)](https://img.youtube.com/vi/5Dbkty5fw-Y/maxresdefault.jpg)](https://www.youtube.com/watch?v=5Dbkty5fw-Y)
+
+▶ **[Watch the 2-minute demo on YouTube](https://www.youtube.com/watch?v=5Dbkty5fw-Y)**
+
 Tidewater is a streaming lakehouse for the live Bluesky network. It ingests every public
 action (posts, likes, follows, deletes, account takedowns) from the Jetstream
 firehose, lands it **exactly once** in Apache Iceberg, models it with dbt on
