@@ -65,7 +65,9 @@ def _writer(topic: str, table: str, group: str, *, seconds: float, log=None) -> 
         "WRITER_GROUP": group,
         "WRITER_BATCH_ROWS": "3000",
         "WRITER_BATCH_SECONDS": "1",
-        "METRICS_PORT": str(random.randint(20000, 40000)),
+        # 0: the OS picks a free port. A random one could collide with another
+        # writer or with an ephemeral port already in use (Address already in use).
+        "METRICS_PORT": "0",
     }
     return subprocess.Popen(
         [

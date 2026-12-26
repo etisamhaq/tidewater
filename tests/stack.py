@@ -28,7 +28,7 @@ def write_until(s, predicate, timeout=120) -> None:
 
 def run_until(command: list[str], predicate, timeout=120, env: dict | None = None) -> None:
     """Run a firehose command until predicate() holds, then stop it."""
-    env = os.environ | {"METRICS_PORT": "29999"} | (env or {})
+    env = os.environ | {"METRICS_PORT": "0"} | (env or {})  # 0: any free port
     proc = subprocess.Popen(
         [sys.executable, "-m", "firehose.cli", *command],
         env=env,
