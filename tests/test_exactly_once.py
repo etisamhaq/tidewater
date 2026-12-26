@@ -156,6 +156,11 @@ def test_zombie_writer_is_fenced(live_topic, tmp_path):
         _wait_until_caught_up(s, topic, table, a)
         b.send_signal(signal.SIGTERM)
         b.wait(60)
+    # Both must have run to the end: a writer that crashed at start (it once
+    # lost the table-creation race) leaves the other alone, and nothing collides.
+    for proc, path in zip((a, b), logs, strict=True):
+        tail = path.read_text()[-3000:]
+        assert proc.returncode == 0, f"{path.name} exited {proc.returncode}:\n{tail}"
     _assert_exactly_once(s, topic, table)
     fenced = sum(p.read_text().count("fenced, re-seeking") for p in logs)
     assert fenced > 0, "the two writers never collided, so fencing was not exercised"
