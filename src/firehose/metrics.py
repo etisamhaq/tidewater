@@ -66,4 +66,5 @@ AUDIT_LAST_COMMIT = Gauge(
 
 
 def serve(port: int) -> None:
+    """Expose /metrics on `port`; 0 lets the OS pick a free one (tests)."""
     start_http_server(port)
